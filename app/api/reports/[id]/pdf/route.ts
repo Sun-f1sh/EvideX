@@ -13,7 +13,7 @@ type Context = { params: Promise<{ id: string }> };
 export const GET = route<Context>(async (_request, context) => {
   const user = await requireUser();
   const { id } = await context.params;
-  const report = one<{ id: number; report_number: string; request_id: number; user_id: number | null }>(
+  const report = await one<{ id: number; report_number: string; request_id: number; user_id: number | null }>(
     "SELECT id, report_number, request_id, user_id FROM reports WHERE id = ?",
     Number(id)
   );
@@ -24,10 +24,10 @@ export const GET = route<Context>(async (_request, context) => {
     throw new ApiError(403, "You do not have access to this report.", "forbidden");
   }
 
-  const detail = verificationDetail(report.request_id);
+  const detail = await verificationDetail(report.request_id);
   if (!detail) throw new ApiError(404, "The verification behind this report no longer exists.", "not_found");
 
-  const footer = getConfig<{ reportFooter: string }>("export.settings", {
+  const footer = await getConfig<{ reportFooter: string }>("export.settings", {
     reportFooter: "EvideX verification reports are evidence summaries, not authentication certificates.",
   });
 

@@ -23,8 +23,8 @@ export default async function AdminAuditPage({ searchParams }: { searchParams: P
   const page = Math.max(1, Number(value(params, "page") ?? 1));
   const pageSize = 30;
 
-  const { rows, total } = queryAudit({ search: q, action, limit: pageSize, offset: (page - 1) * pageSize });
-  const actions = all<{ action: string; count: number }>(
+  const { rows, total } = await queryAudit({ search: q, action, limit: pageSize, offset: (page - 1) * pageSize });
+  const actions = await all<{ action: string; count: number }>(
     "SELECT action, COUNT(*) AS count FROM audit_logs GROUP BY action ORDER BY action"
   );
 

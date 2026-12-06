@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  serverExternalPackages: ["pdfkit"],
+  serverExternalPackages: ["pdfkit", "pg", "@neondatabase/serverless", "ws", "nodemailer"],
   experimental: {},
   async headers() {
     return [

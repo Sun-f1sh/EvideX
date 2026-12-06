@@ -36,8 +36,8 @@ interface MedicineRow {
   source_category: string | null;
 }
 
-export function loadEngineMedicines(): EngineMedicine[] {
-  const rows = all<MedicineRow>(
+export async function loadEngineMedicines(): Promise<EngineMedicine[]> {
+  const rows = await all<MedicineRow>(
     `SELECT m.id, m.name, m.brand, m.composition, m.strength, m.dosage_form, m.record_type, m.source_url,
             m.source_ref, m.retrieved_at, m.updated_at,
             man.name AS manufacturer_name,
@@ -49,7 +49,7 @@ export function loadEngineMedicines(): EngineMedicine[] {
       WHERE m.status = 'active'
       ORDER BY m.name COLLATE NOCASE`
   );
-  const batches = all<{
+  const batches = await all<{
     id: number;
     medicine_id: number;
     batch_number: string;
@@ -90,8 +90,8 @@ export function loadEngineMedicines(): EngineMedicine[] {
   }));
 }
 
-export function loadEngineAlerts(): EngineAlert[] {
-  return all<EngineAlert>(
+export async function loadEngineAlerts(): Promise<EngineAlert[]> {
+  return await all<EngineAlert>(
     `SELECT a.id, a.title, a.alert_type AS alertType, a.medicine_id AS medicineId, a.medicine_name AS medicineName,
             a.batch_number AS batchNumber, a.manufacturer_name AS manufacturerName, a.authority,
             a.publication_date AS publicationDate, a.severity, a.verification_level AS verificationLevel,
@@ -104,8 +104,8 @@ export function loadEngineAlerts(): EngineAlert[] {
   );
 }
 
-export function loadEvidenceSources(): EvidenceSourceInfo[] {
-  return all<{
+export async function loadEvidenceSources(): Promise<EvidenceSourceInfo[]> {
+  const rows = await all<{
     key: string;
     name: string;
     kind: string;
@@ -117,7 +117,8 @@ export function loadEvidenceSources(): EvidenceSourceInfo[] {
     last_synced_at: string | null;
   }>(
     `SELECT key, name, kind, authority, evidence_category, enabled, coverage_note, docs_url, last_synced_at FROM data_sources ORDER BY id`
-  ).map((row) => ({
+  );
+  return rows.map((row) => ({
     key: row.key,
     name: row.name,
     kind: row.kind,
@@ -130,8 +131,8 @@ export function loadEvidenceSources(): EvidenceSourceInfo[] {
   }));
 }
 
-export function thresholds(): Thresholds {
-  const stored = getConfig<Partial<Thresholds>>("verification.thresholds", {});
+export async function thresholds(): Promise<Thresholds> {
+  const stored = await getConfig<Partial<Thresholds>>("verification.thresholds", {});
   return { ...DEFAULT_THRESHOLDS, ...stored };
 }
 
@@ -148,26 +149,26 @@ export interface ExecuteResult {
   result: VerificationResult;
 }
 
-export function executeVerification(options: {
+export async function executeVerification(options: {
   user: SessionUser;
   input: VerificationInput;
   ip?: string | null;
   source?: string;
   scanId?: number | null;
-}): ExecuteResult {
+}): Promise<ExecuteResult> {
   const started = Date.now();
-  const settings = thresholds();
-  const medicines = loadEngineMedicines();
-  const alerts = loadEngineAlerts();
-  const sources = loadEvidenceSources();
+  const settings = await thresholds();
+  const medicines = await loadEngineMedicines();
+  const alerts = await loadEngineAlerts();
+  const sources = await loadEvidenceSources();
   const result = verifyMedicine(options.input, medicines, alerts, settings, { sources });
   const duration = Date.now() - started;
   const identifier = publicId();
   const year = new Date().getUTCFullYear();
   const resultJson = JSON.stringify(result);
 
-  const persisted = transaction(() => {
-    const inserted = run(
+  const persisted = await transaction(async () => {
+    const inserted = await run(
       `INSERT INTO verification_requests
         (public_id, user_id, input_json, classification, evidence_level, engine_version, result_json, confidence, match_score,
          matched_medicine_id, matched_batch_id, matched_name, summary, limitations, source_summary_json, duration_ms)
@@ -190,7 +191,7 @@ export function executeVerification(options: {
     const requestId = inserted.lastInsertRowid;
 
     for (const finding of result.findings) {
-      run(
+      await run(
         `INSERT INTO verification_findings (request_id, field, label, submitted, matched, status, severity, explanation, source)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         requestId,
@@ -205,7 +206,7 @@ export function executeVerification(options: {
       );
     }
     for (const source of result.sources) {
-      run(
+      await run(
         `INSERT INTO verification_sources (request_id, name, kind, url, reference, retrieved_at, note)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         requestId,
@@ -217,17 +218,17 @@ export function executeVerification(options: {
         source.note
       );
     }
-    const reportId = run(
+    const reportId = (await run(
       "INSERT INTO reports (report_number, request_id, user_id, title) VALUES (?, ?, ?, ?)",
       `PENDING-${identifier}`,
       requestId,
       options.user.id,
       `Verification report — ${options.input.name ?? options.input.batchNumber ?? "submitted details"}`
-    ).lastInsertRowid;
+    )).lastInsertRowid;
     const reportNumber = `EVX-${year}-${String(reportId).padStart(6, "0")}`;
-    run("UPDATE reports SET report_number = ? WHERE id = ?", reportNumber, reportId);
+    await run("UPDATE reports SET report_number = ? WHERE id = ?", reportNumber, reportId);
 
-    audit({
+    await audit({
       actorId: options.user.id,
       actorEmail: options.user.email,
       action: "verification.created",
@@ -248,7 +249,7 @@ export function executeVerification(options: {
     return { requestId, reportId, reportNumber };
   });
 
-  const created = one<{ created_at: string }>("SELECT created_at FROM verification_requests WHERE id = ?", persisted.requestId);
+  const created = await one<{ created_at: string }>("SELECT created_at FROM verification_requests WHERE id = ?", persisted.requestId);
 
   return {
     ...persisted,
@@ -351,8 +352,8 @@ function parseStoredResult(value: string | null): StoredResult {
   }
 }
 
-export function verificationDetail(id: number): VerificationDetail | null {
-  const row = one<RequestRow>(
+export async function verificationDetail(id: number): Promise<VerificationDetail | null> {
+  const row = await one<RequestRow>(
     `SELECT v.*, u.name AS user_name, r.report_number, r.id AS report_id
        FROM verification_requests v
        LEFT JOIN users u ON u.id = v.user_id
@@ -362,12 +363,12 @@ export function verificationDetail(id: number): VerificationDetail | null {
   );
   if (!row) return null;
 
-  const findings = all<VerificationDetail["findings"][number]>(
+  const findings = await all<VerificationDetail["findings"][number]>(
     `SELECT field, label, submitted, matched, status, severity, explanation, source
        FROM verification_findings WHERE request_id = ? ORDER BY id`,
     id
   );
-  const sources = all<{
+  const sources = await all<{
     name: string;
     kind: string;
     url: string | null;
@@ -379,7 +380,7 @@ export function verificationDetail(id: number): VerificationDetail | null {
   const input = JSON.parse(row.input_json) as VerificationInput & { source?: string; scanId?: number | null };
   const stored = parseStoredResult(row.result_json);
   const isLegacy = (row.engine_version ?? "legacy").startsWith("legacy");
-  const annotations = all<{
+  const annotations = (await all<{
     code: string;
     previous_value: string | null;
     note: string;
@@ -388,7 +389,7 @@ export function verificationDetail(id: number): VerificationDetail | null {
     `SELECT code, previous_value, note, created_at FROM verification_annotations
       WHERE request_id = ? AND reverted_at IS NULL ORDER BY id`,
     id
-  ).map((annotation) => ({
+  )).map((annotation) => ({
     code: annotation.code,
     previousValue: annotation.previous_value,
     note: annotation.note,
@@ -399,7 +400,7 @@ export function verificationDetail(id: number): VerificationDetail | null {
   const excludedCandidateSources = new Set<string>();
   for (const annotation of annotations) {
     if (!annotation.previousValue) continue;
-    const candidate = one<{ source_ref: string | null }>(
+    const candidate = await one<{ source_ref: string | null }>(
       "SELECT source_ref FROM medicines WHERE name = ? AND source_ref IS NOT NULL LIMIT 1",
       annotation.previousValue
     );
@@ -463,7 +464,7 @@ export interface HistoryFilters {
   offset: number;
 }
 
-export function listVerificationHistory(filters: HistoryFilters) {
+export async function listVerificationHistory(filters: HistoryFilters) {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
   if (filters.userId) {
@@ -494,14 +495,14 @@ export function listVerificationHistory(filters: HistoryFilters) {
     params.push(filters.to);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const rows = all<{
+  const rows = await all<{
     id: number;
     public_id: string;
     created_at: string;
     classification: Classification;
     evidence_level: string | null;
     matched_name: string | null;
-    has_annotation: number;
+    has_annotation: boolean;
     summary: string;
     input_json: string;
     user_name: string | null;
@@ -519,7 +520,7 @@ export function listVerificationHistory(filters: HistoryFilters) {
     filters.limit,
     filters.offset
   );
-  const total = one<{ count: number }>(
+  const total = await one<{ count: number }>(
     `SELECT COUNT(*) AS count FROM verification_requests v ${where}`,
     ...params
   );

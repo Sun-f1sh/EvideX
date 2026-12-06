@@ -13,24 +13,24 @@ export const GET = route<Context>(async (_request, context) => {
   const user = await getSessionUser();
   if (!user) throw new ApiError(401, "Sign in to view reference records.", "unauthenticated");
   const { id } = await context.params;
-  const medicine = medicineDetail(Number(id));
+  const medicine = await medicineDetail(Number(id));
   if (!medicine) throw new ApiError(404, "Reference record not found.", "not_found");
   return json({
     medicine,
-    batches: medicineBatches(medicine.id),
-    alerts: medicineAlerts(medicine.id, medicine.name),
-    history: medicineHistory(medicine.id),
+    batches: await medicineBatches(medicine.id),
+    alerts: await medicineAlerts(medicine.id, medicine.name),
+    history: await medicineHistory(medicine.id),
   });
 });
 
 export const PATCH = route<Context>(async (request, context) => {
   const user = await requirePermission("medicines.write");
   const { id } = await context.params;
-  const medicine = medicineDetail(Number(id));
+  const medicine = await medicineDetail(Number(id));
   if (!medicine) throw new ApiError(404, "Reference record not found.", "not_found");
   const body = await parseBody(request, medicineUpdateSchema);
-  updateMedicine(medicine.id, body, user.id);
-  audit({
+  await updateMedicine(medicine.id, body, user.id);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "medicine.updated",
@@ -39,17 +39,17 @@ export const PATCH = route<Context>(async (request, context) => {
     metadata: { fields: Object.keys(body) },
     ip: clientIp(request),
   });
-  return json({ updated: true, medicine: medicineDetail(medicine.id) });
+  return json({ updated: true, medicine: await medicineDetail(medicine.id) });
 });
 
 export const DELETE = route<Context>(async (request, context) => {
   const user = await requirePermission("medicines.archive");
   const { id } = await context.params;
-  const medicine = medicineDetail(Number(id));
+  const medicine = await medicineDetail(Number(id));
   if (!medicine) throw new ApiError(404, "Reference record not found.", "not_found");
   if (medicine.status === "archived") throw new ApiError(400, "This record is already archived.", "already_archived");
-  archiveMedicine(medicine.id);
-  audit({
+  await archiveMedicine(medicine.id);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "medicine.archived",

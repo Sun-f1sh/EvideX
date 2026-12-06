@@ -41,9 +41,9 @@ export function assertSameOrigin(request: Request): void {
   }
 }
 
-export function assertNotMaintenance(user: SessionUser | null, method: string): void {
+export async function assertNotMaintenance(user: SessionUser | null, method: string): Promise<void> {
   if (["GET", "HEAD", "OPTIONS"].includes(method)) return;
-  const settings = getConfig<{ maintenanceMode: boolean; maintenanceMessage: string }>("system.settings", {
+  const settings = await getConfig<{ maintenanceMode: boolean; maintenanceMessage: string }>("system.settings", {
     maintenanceMode: false,
     maintenanceMessage: "",
   });
@@ -60,11 +60,27 @@ export function route<C>(handler: Handler<C>) {
     try {
       assertSameOrigin(request);
       const user = await getSessionUser();
-      assertNotMaintenance(user, request.method);
+      await assertNotMaintenance(user, request.method);
       return await handler(request, context);
     } catch (error) {
       if (isApiError(error)) {
         return fail(error.status, error.message, error.code, error.details);
+      }
+      // Email configuration and delivery failures are operational, not internal
+      // faults. Report them explicitly so a deployment never appears to have
+      // sent a message it did not send.
+      const mailCode = (error as { code?: unknown }).code;
+      if (mailCode === "database_not_configured") {
+        console.error("[evidex] database is not configured");
+        return fail(503, (error as Error).message, "database_not_configured");
+      }
+      if (mailCode === "mail_not_configured") {
+        console.error("[evidex] email delivery is not configured");
+        return fail(503, (error as Error).message, "mail_not_configured");
+      }
+      if (mailCode === "mail_delivery_failed") {
+        console.error("[evidex] email delivery failed");
+        return fail(502, (error as Error).message, "mail_delivery_failed");
       }
       console.error("[evidex] unhandled API error", error);
       return fail(500, "Something went wrong on our side. The action was not completed.", "internal_error");

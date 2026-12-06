@@ -12,5 +12,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     reporters: ["default"],
     testTimeout: 10_000,
+    // Integration files share the local PostgreSQL test database.
+    fileParallelism: false,
   },
 });

@@ -33,6 +33,44 @@ const FIELD_ORDER: Array<{ key: string; label: string; mono?: boolean }> = [
 ];
 
 const ACCEPTED = ["image/png", "image/jpeg", "image/webp"];
+const OCR_BASE = "/tesseract";
+
+interface OcrManifest {
+  schemaVersion: number;
+  engine: string;
+  language: string;
+  workerPath: string;
+  corePath: string;
+  langPath: string;
+  languageFile: string;
+  files: Array<{ path: string; bytes: number }>;
+}
+
+let manifestRequest: Promise<OcrManifest> | null = null;
+
+/**
+ * The build writes public/tesseract/manifest.json. Loading it first turns a
+ * missing deployment asset into one clear error instead of an opaque worker
+ * failure (and avoids silently downloading assets from a third party).
+ */
+async function loadOcrManifest(): Promise<OcrManifest> {
+  manifestRequest ??= (async () => {
+    const response = await fetch(`${OCR_BASE}/manifest.json`, { cache: "force-cache" });
+    if (!response.ok) {
+      throw new Error(`OCR assets are not deployed (manifest returned HTTP ${response.status})`);
+    }
+    const manifest = (await response.json()) as OcrManifest;
+    const required = [manifest.workerPath, manifest.languageFile, `${manifest.corePath}/tesseract-core-simd.wasm.js`];
+    if (!manifest.language || manifest.language !== "eng" || required.some((file) => !manifest.files?.some((entry) => entry.path === file))) {
+      throw new Error("OCR asset manifest is incomplete");
+    }
+    return manifest;
+  })().catch((error) => {
+    manifestRequest = null;
+    throw error;
+  });
+  return manifestRequest;
+}
 
 export function SmartScanClient({ maxUploadMb, minConfidence }: { maxUploadMb: number; minConfidence: number }) {
   const router = useRouter();
@@ -142,17 +180,13 @@ export function SmartScanClient({ maxUploadMb, minConfidence }: { maxUploadMb: n
       const logger = (message: { status: string; progress: number }) =>
         setProgress({ status: message.status, progress: Math.round((message.progress ?? 0) * 100) });
 
-      try {
-        worker = await createWorker("eng", 1, {
-          workerPath: "/tesseract/worker.min.js",
-          corePath: "/tesseract/core",
-          langPath: "/tesseract/lang",
-          logger,
-        });
-      } catch {
-        // Vendored assets can be missing (npm install without ocr:setup); fall back to the public CDN.
-        worker = await createWorker("eng", 1, { logger });
-      }
+      const manifest = await loadOcrManifest();
+      worker = await createWorker("eng", 1, {
+        workerPath: `${OCR_BASE}/${manifest.workerPath}`,
+        corePath: `${OCR_BASE}/${manifest.corePath}`,
+        langPath: `${OCR_BASE}/${manifest.langPath}`,
+        logger,
+      });
 
       const recognition = await worker.recognize(image);
       const text = (recognition.data.text ?? "").slice(0, 20000);
@@ -189,7 +223,7 @@ export function SmartScanClient({ maxUploadMb, minConfidence }: { maxUploadMb: n
       void loadHistory();
     } catch (caught) {
       setError(
-        `${errorMessage(caught)} If OCR assets are unavailable, run "npm run ocr:setup" or check the browser console.`
+        `${errorMessage(caught)} SmartScan needs the Tesseract assets produced by "npm run ocr:setup" (run automatically by "npm run build"). Check the browser console if the problem persists.`
       );
     } finally {
       try {

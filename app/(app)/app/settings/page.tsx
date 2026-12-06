@@ -11,7 +11,7 @@ export default async function SettingsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const counts = one<{ verifications: number; scans: number }>(
+  const counts = await one<{ verifications: number; scans: number }>(
     `SELECT (SELECT COUNT(*) FROM verification_requests WHERE user_id = ?) AS verifications,
             (SELECT COUNT(*) FROM ocr_scans WHERE user_id = ?) AS scans`,
     user.id,

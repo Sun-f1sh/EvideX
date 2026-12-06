@@ -7,6 +7,7 @@ node_modules/
 out/
 dist/
 build/
+.vercel/
 
 # Local databases
 data/*.db
@@ -17,9 +18,12 @@ data/backups/
 *.sqlite3
 
 # Environment variables and secrets
+# Every environment-specific file is ignored by `.env.*`; only the template is
+# trackable. `.dev.vars` is Wrangler's local secret file.
 .env
-.env.local
-.env.*.local
+.env.*
+.dev.vars
+.dev.vars.*
 !.env.example
 
 # Generated OCR assets

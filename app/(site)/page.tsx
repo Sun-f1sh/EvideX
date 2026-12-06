@@ -99,8 +99,8 @@ const FAQ = [
   },
 ];
 
-export default function LandingPage() {
-  const records = all<{
+export default async function LandingPage() {
+  const records = await all<{
     id: number;
     name: string;
     record_type: string;
@@ -117,7 +117,7 @@ export default function LandingPage() {
       LIMIT 4`
   );
 
-  const alerts = all<{
+  const alerts = await all<{
     id: number;
     title: string;
     authority: string;
@@ -130,7 +130,7 @@ export default function LandingPage() {
        FROM regulatory_alerts WHERE status = 'active' ORDER BY publication_date DESC LIMIT 3`
   );
 
-  const sources = all<{
+  const sources = await all<{
     key: string;
     name: string;
     kind: string;

@@ -14,7 +14,7 @@ export const GET = route(async (request) => {
 
   const params = new URL(request.url).searchParams;
   const includeArchived = params.get("includeArchived") === "1" && can(user.roleKey, "medicines.write");
-  const result = searchMedicines({
+  const result = await searchMedicines({
     q: params.get("q") ?? undefined,
     recordType: params.get("recordType") ?? undefined,
     status: params.get("status") ?? undefined,
@@ -31,8 +31,8 @@ export const GET = route(async (request) => {
 export const POST = route(async (request) => {
   const user = await requirePermission("medicines.write");
   const body = await parseBody(request, medicineSchema);
-  const id = createMedicine(body, user.id);
-  audit({
+  const id = await createMedicine(body, user.id);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "medicine.created",

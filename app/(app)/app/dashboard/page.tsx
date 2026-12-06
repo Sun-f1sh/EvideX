@@ -37,7 +37,7 @@ const CLASS_COLORS: Record<string, string> = {
 
 export default async function DashboardPage() {
   const user = await getSessionUser();
-  const snapshot = dashboardSnapshot();
+  const snapshot = await dashboardSnapshot();
   const counts = snapshot.counts;
   const concerns = snapshot.classification.find((row) => row.classification === "potential_concern")?.count ?? 0;
 

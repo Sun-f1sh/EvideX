@@ -6,5 +6,5 @@ export const runtime = "nodejs";
 
 export const GET = route(async () => {
   await requirePermission("users.read");
-  return json(adminSnapshot());
+  return json(await adminSnapshot());
 });

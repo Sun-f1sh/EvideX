@@ -14,7 +14,7 @@ export const GET = route<Context>(async (_request, context) => {
   const user = await getSessionUser();
   if (!user) throw new ApiError(401, "Sign in to read alerts.", "unauthenticated");
   const { id } = await context.params;
-  const alert = alertDetail(Number(id));
+  const alert = await alertDetail(Number(id));
   if (!alert) throw new ApiError(404, "Alert not found.", "not_found");
   if (alert.status !== "active" && !can(user.roleKey, "alerts.write")) {
     throw new ApiError(404, "Alert not found.", "not_found");
@@ -25,7 +25,7 @@ export const GET = route<Context>(async (_request, context) => {
 export const PATCH = route<Context>(async (request, context) => {
   const user = await requirePermission("alerts.write");
   const { id } = await context.params;
-  const alert = alertDetail(Number(id));
+  const alert = await alertDetail(Number(id));
   if (!alert) throw new ApiError(404, "Alert not found.", "not_found");
   if (alert.verification_level === "official_source") {
     throw new ApiError(
@@ -41,10 +41,10 @@ export const PATCH = route<Context>(async (request, context) => {
     await requirePermission("alerts.publish");
   }
 
-  updateAlert(alert.id, body);
-  if (body.status && body.status !== alert.status) setAlertStatus(alert.id, body.status);
+  await updateAlert(alert.id, body);
+  if (body.status && body.status !== alert.status) await setAlertStatus(alert.id, body.status);
 
-  audit({
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: body.status && body.status !== alert.status ? "alert.status_changed" : "alert.updated",
@@ -54,19 +54,19 @@ export const PATCH = route<Context>(async (request, context) => {
     ip: clientIp(request),
   });
 
-  return json({ alert: alertDetail(alert.id) });
+  return json({ alert: await alertDetail(alert.id) });
 });
 
 export const DELETE = route<Context>(async (request, context) => {
   const user = await requirePermission("alerts.publish");
   const { id } = await context.params;
-  const alert = alertDetail(Number(id));
+  const alert = await alertDetail(Number(id));
   if (!alert) throw new ApiError(404, "Alert not found.", "not_found");
   if (alert.verification_level === "official_source") {
     throw new ApiError(403, "Official-source alerts cannot be archived manually.", "official_alert_immutable");
   }
-  archiveAlert(alert.id);
-  audit({
+  await archiveAlert(alert.id);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "alert.archived",

@@ -27,9 +27,9 @@ export const POST = route(async (request) => {
     throw new ApiError(429, `Too many sign-in attempts. Retry in ${limit.retryAfterSeconds}s.`, "rate_limited");
   }
 
-  const record = findUserByEmail(body.email);
+  const record = await findUserByEmail(body.email);
   if (!record) {
-    audit({
+    await audit({
       action: "auth.login_failed",
       entityType: "user",
       entityId: null,
@@ -46,16 +46,16 @@ export const POST = route(async (request) => {
   if (!verifyPassword(body.password, record.password_hash)) {
     const failures = Number(record.failed_attempts ?? 0) + 1;
     if (failures >= MAX_FAILURES) {
-      run(
+      await run(
         "UPDATE users SET failed_attempts = ?, locked_until = datetime('now', ?), updated_at = datetime('now') WHERE id = ?",
         failures,
         `+${LOCK_MINUTES} minutes`,
         record.id
       );
     } else {
-      run("UPDATE users SET failed_attempts = ?, updated_at = datetime('now') WHERE id = ?", failures, record.id);
+      await run("UPDATE users SET failed_attempts = ?, updated_at = datetime('now') WHERE id = ?", failures, record.id);
     }
-    audit({
+    await audit({
       actorId: record.id,
       actorEmail: record.email,
       action: "auth.login_failed",
@@ -68,7 +68,7 @@ export const POST = route(async (request) => {
   }
 
   if (record.status !== "active") {
-    audit({
+    await audit({
       actorId: record.id,
       actorEmail: record.email,
       action: "auth.login_blocked",
@@ -80,17 +80,17 @@ export const POST = route(async (request) => {
     throw new ApiError(403, "This account is suspended. Contact an administrator.", "account_suspended");
   }
 
-  run(
+  await run(
     "UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = datetime('now'), updated_at = datetime('now') WHERE id = ?",
     record.id
   );
-  purgeExpiredSessions();
+  await purgeExpiredSessions();
 
-  const session = createSession(record.id, { ip, userAgent: request.headers.get("user-agent") });
+  const session = await createSession(record.id, { ip, userAgent: request.headers.get("user-agent") });
   await setSessionCookie(session.token);
   resetRateLimit(`login:${ip}:${body.email}`);
 
-  audit({
+  await audit({
     actorId: record.id,
     actorEmail: record.email,
     action: "auth.login",
@@ -100,5 +100,5 @@ export const POST = route(async (request) => {
     ip,
   });
 
-  return json({ user: userById(record.id) });
+  return json({ user: await userById(record.id) });
 });

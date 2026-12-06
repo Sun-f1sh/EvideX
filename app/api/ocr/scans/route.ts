@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 
 export const GET = route(async () => {
   const user = await requireUser();
-  const rows = all<{
+  const rows = await all<{
     id: number;
     filename: string;
     mime_type: string;
@@ -29,7 +29,7 @@ export const GET = route(async () => {
        FROM ocr_scans WHERE user_id = ? ORDER BY id DESC LIMIT 20`,
     user.id
   );
-  const stats = one<{ total: number; avg: number | null; low: number }>(
+  const stats = await one<{ total: number; avg: number | null; low: number }>(
     `SELECT COUNT(*) AS total, AVG(confidence) AS avg, SUM(CASE WHEN confidence < 60 THEN 1 ELSE 0 END) AS low
        FROM ocr_scans WHERE user_id = ?`,
     user.id
@@ -56,7 +56,7 @@ export const POST = route(async (request) => {
   const fieldCount = Object.keys(parsed.fields).length;
   const status = fieldCount > 0 ? "processed" : "failed";
 
-  const inserted = run(
+  const inserted = (await run(
     `INSERT INTO ocr_scans
       (user_id, filename, mime_type, size_bytes, status, confidence, raw_text, fields_json, field_confidence_json, engine, duration_ms)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'tesseract.js (on-device)', ?)`,
@@ -70,7 +70,7 @@ export const POST = route(async (request) => {
     JSON.stringify(parsed.fields),
     JSON.stringify(parsed.confidence),
     body.durationMs
-  ).lastInsertRowid;
+  )).lastInsertRowid;
 
   return json(
     {

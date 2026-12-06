@@ -15,7 +15,7 @@ export const PATCH = route<Context>(async (request, context) => {
   const { id } = await context.params;
   const targetId = Number(id);
 
-  const target = one<{ id: number; email: string; name: string; status: string; role_key: string }>(
+  const target = await one<{ id: number; email: string; name: string; status: string; role_key: string }>(
     "SELECT u.id, u.email, u.name, u.status, r.key AS role_key FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?",
     targetId
   );
@@ -38,7 +38,7 @@ export const PATCH = route<Context>(async (request, context) => {
       throw new ApiError(403, "You cannot assign a role at or above your own rank.", "rank_restriction");
     }
     if (target.role_key === "super_admin" && body.role !== "super_admin") {
-      const remaining = one<{ count: number }>(
+      const remaining = await one<{ count: number }>(
         "SELECT COUNT(*) AS count FROM users u JOIN roles r ON r.id = u.role_id WHERE r.key = 'super_admin' AND u.status = 'active' AND u.id != ?",
         target.id
       );
@@ -46,7 +46,7 @@ export const PATCH = route<Context>(async (request, context) => {
         throw new ApiError(400, "The last active Super Administrator cannot be demoted.", "last_super_admin");
       }
     }
-    run(
+    await run(
       "UPDATE users SET role_id = (SELECT id FROM roles WHERE key = ?), updated_at = datetime('now') WHERE id = ?",
       body.role,
       target.id
@@ -55,17 +55,17 @@ export const PATCH = route<Context>(async (request, context) => {
 
   if (body.status && body.status !== target.status) {
     if (body.status === "suspended") {
-      run("UPDATE users SET status = 'suspended', updated_at = datetime('now') WHERE id = ?", target.id);
-      run("DELETE FROM sessions WHERE user_id = ?", target.id);
+      await run("UPDATE users SET status = 'suspended', updated_at = datetime('now') WHERE id = ?", target.id);
+      await run("DELETE FROM sessions WHERE user_id = ?", target.id);
     } else {
-      run(
+      await run(
         "UPDATE users SET status = 'active', failed_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?",
         target.id
       );
     }
   }
 
-  audit({
+  await audit({
     actorId: actor.id,
     actorEmail: actor.email,
     action: body.role ? "user.role_changed" : "user.status_changed",
@@ -84,6 +84,6 @@ export const PATCH = route<Context>(async (request, context) => {
     ip: clientIp(request),
   });
 
-  const updated = userById(target.id);
+  const updated = await userById(target.id);
   return json({ user: updated, roleLabel: updated ? roleName(updated.roleKey) : null });
 });

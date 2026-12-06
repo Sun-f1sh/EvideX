@@ -2,10 +2,13 @@ import { audit } from "@/lib/audit";
 import { clientIp, json, route } from "@/lib/api";
 import { createAuthToken, requireUser } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
-import { deliverMail } from "@/lib/mail";
+import { appBaseUrl, assertMailConfigured, clientMailFields, deliverMail } from "@/lib/mail";
+import { verificationEmail } from "@/lib/mail-templates";
 import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
+
+const VERIFICATION_HOURS = 24;
 
 export const POST = route(async (request) => {
   const user = await requireUser();
@@ -13,26 +16,30 @@ export const POST = route(async (request) => {
   const limit = rateLimit(`resend:${user.id}`, 3, 900_000);
   if (!limit.allowed) throw new ApiError(429, "Please wait before requesting another email.", "rate_limited");
   if (user.emailVerified) throw new ApiError(400, "This email address is already verified.", "already_verified");
+  assertMailConfigured();
 
-  const token = createAuthToken(user.id, "email_verification", 24);
-  const origin = process.env.APP_URL ?? new URL(request.url).origin;
-  const actionUrl = `${origin}/verify-email?token=${encodeURIComponent(token)}`;
-  const mail = deliverMail({
+  const token = await createAuthToken(user.id, "email_verification", VERIFICATION_HOURS);
+  const actionUrl = `${appBaseUrl(request.url)}/verify-email?token=${encodeURIComponent(token)}`;
+  const template = verificationEmail({ name: user.name, actionUrl, expiresInHours: VERIFICATION_HOURS });
+
+  const mail = await deliverMail({
     to: user.email,
-    subject: "Verify your EvideX email address",
-    text: "Confirm your email address for EvideX.",
+    subject: template.subject,
+    text: template.text,
+    html: template.html,
     actionUrl,
+    template: "email_verification",
   });
 
-  audit({
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "auth.verification_resent",
     entityType: "user",
     entityId: user.id,
-    metadata: {},
+    metadata: { delivered: mail.delivered },
     ip,
   });
 
-  return json({ sent: true, previewUrl: mail.previewUrl, note: mail.note });
+  return json({ ...clientMailFields(mail) });
 });

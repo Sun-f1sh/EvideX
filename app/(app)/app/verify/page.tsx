@@ -19,7 +19,7 @@ export default async function VerifyPage({ searchParams }: { searchParams: Param
   const params = await searchParams;
   const initial = { name: first(params.name), batchNumber: first(params.batch) };
   const user = await getSessionUser();
-  const recent = all<{
+  const recent = await all<{
     id: number;
     public_id: string;
     classification: Classification;

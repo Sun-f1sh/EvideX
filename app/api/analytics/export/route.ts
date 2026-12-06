@@ -12,7 +12,7 @@ export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
   const { from, to } = rangeFromParams(params);
   // Rows are restricted to the actor unless they hold the read-all permission.
-  const rows = exportRows(from, to, can(user.roleKey, "verification.read_all") ? null : user.id).map((row) => {
+  const rows = (await exportRows(from, to, can(user.roleKey, "verification.read_all") ? null : user.id)).map((row) => {
     const input = JSON.parse(row.input_json) as Record<string, string | null>;
     return {
       request_id: row.public_id,

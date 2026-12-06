@@ -69,7 +69,7 @@ export const POST = route(async (request) => {
       : "simulated";
     const status = record.status === "archived" ? "archived" : "active";
 
-    const duplicate = one<{ id: number }>(
+    const duplicate = await one<{ id: number }>(
       `SELECT m.id FROM medicines m LEFT JOIN manufacturers man ON man.id = m.manufacturer_id
         WHERE m.status = 'active' AND m.normalized_name = ?
           AND (? IS NULL OR man.name IS NULL OR lower(man.name) = lower(?)) LIMIT 1`,
@@ -84,7 +84,7 @@ export const POST = route(async (request) => {
     }
 
     try {
-      createMedicine(
+      await createMedicine(
         {
           name,
           brand: record.brand || undefined,
@@ -116,7 +116,7 @@ export const POST = route(async (request) => {
     }
   }
 
-  audit({
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "medicine.imported",

@@ -9,7 +9,7 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const settings = getConfig<{ maintenanceMode: boolean; maintenanceMessage: string }>("system.settings", {
+  const settings = await getConfig<{ maintenanceMode: boolean; maintenanceMessage: string }>("system.settings", {
     maintenanceMode: false,
     maintenanceMessage: "",
   });

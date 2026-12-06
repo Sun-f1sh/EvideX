@@ -27,8 +27,8 @@ export default async function AlertsPage({ searchParams }: { searchParams: Param
   const to = value(params, "to");
   const page = Math.max(1, Number(value(params, "page") ?? 1));
 
-  const result = searchAlerts({ q, type, severity, level, from, to, page, pageSize: 20 });
-  const stats = all<{ verification_level: string; count: number }>(
+  const result = await searchAlerts({ q, type, severity, level, from, to, page, pageSize: 20 });
+  const stats = await all<{ verification_level: string; count: number }>(
     "SELECT verification_level, COUNT(*) AS count FROM regulatory_alerts WHERE status = 'active' GROUP BY verification_level"
   );
 

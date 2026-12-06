@@ -33,7 +33,7 @@ export const POST = route(async (request) => {
     dosageForm: body.dosageForm,
   };
 
-  const outcome = executeVerification({
+  const outcome = await executeVerification({
     user,
     input,
     ip: clientIp(request),

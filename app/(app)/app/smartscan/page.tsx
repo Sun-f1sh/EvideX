@@ -5,8 +5,8 @@ import { SmartScanClient } from "@/components/app/SmartScanClient";
 export const metadata: Metadata = { title: "SmartScan" };
 export const dynamic = "force-dynamic";
 
-export default function SmartScanPage() {
-  const settings = getConfig<{ minConfidence: number; maxUploadMb: number }>("ocr.settings", {
+export default async function SmartScanPage() {
+  const settings = await getConfig<{ minConfidence: number; maxUploadMb: number }>("ocr.settings", {
     minConfidence: 60,
     maxUploadMb: 8,
   });

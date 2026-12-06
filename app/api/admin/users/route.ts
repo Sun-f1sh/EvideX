@@ -27,7 +27,7 @@ export const GET = route(async (request) => {
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
-  const rows = all<{
+  const rows = await all<{
     id: number;
     name: string;
     email: string;
@@ -49,7 +49,7 @@ export const GET = route(async (request) => {
     pageSize,
     (page - 1) * pageSize
   );
-  const total = one<{ count: number }>(
+  const total = await one<{ count: number }>(
     `SELECT COUNT(*) AS count FROM users u JOIN roles r ON r.id = u.role_id ${where}`,
     ...bindings
   );

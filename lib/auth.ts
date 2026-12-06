@@ -95,7 +95,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const row = one<UserRow>(
+  const row = await one<UserRow>(
     `${USER_SELECT} JOIN sessions s ON s.user_id = u.id
      WHERE s.token_hash = ? AND s.expires_at > datetime('now')`,
     sha256(token)
@@ -119,13 +119,13 @@ export async function requirePermission(permission: Permission): Promise<Session
   return user;
 }
 
-export function createSession(userId: number, meta: { ip?: string | null; userAgent?: string | null }): {
+export async function createSession(userId: number, meta: { ip?: string | null; userAgent?: string | null }): Promise<{
   token: string;
   expiresAt: string;
-} {
+}> {
   const token = randomToken(32);
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString().replace("T", " ").slice(0, 19);
-  run(
+  await run(
     "INSERT INTO sessions (id, user_id, token_hash, ip, user_agent, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
     crypto.randomUUID(),
     userId,
@@ -151,16 +151,16 @@ export async function setSessionCookie(token: string): Promise<void> {
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (token) run("DELETE FROM sessions WHERE token_hash = ?", sha256(token));
+  if (token) await run("DELETE FROM sessions WHERE token_hash = ?", sha256(token));
   store.set(SESSION_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
 }
 
-export function purgeExpiredSessions(): void {
-  run("DELETE FROM sessions WHERE expires_at <= datetime('now')");
+export async function purgeExpiredSessions(): Promise<void> {
+  await run("DELETE FROM sessions WHERE expires_at <= datetime('now')");
 }
 
-export function findUserByEmail(email: string) {
-  return one<{ id: number; email: string; name: string; password_hash: string; status: string; role_key: string; locked_until: string | null; failed_attempts: number }>(
+export async function findUserByEmail(email: string) {
+  return await one<{ id: number; email: string; name: string; password_hash: string; status: string; role_key: string; locked_until: string | null; failed_attempts: number }>(
     `SELECT u.id, u.email, u.name, u.password_hash, u.status, u.locked_until, u.failed_attempts, r.key AS role_key
      FROM users u JOIN roles r ON r.id = u.role_id WHERE lower(u.email) = lower(?)`,
     email
@@ -170,10 +170,10 @@ export function findUserByEmail(email: string) {
 export type AuthTokenType = "email_verification" | "password_reset";
 
 /** Issues a single-use token and returns the raw value (only the hash is stored). */
-export function createAuthToken(userId: number, type: AuthTokenType, hours: number): string {
+export async function createAuthToken(userId: number, type: AuthTokenType, hours: number): Promise<string> {
   const raw = randomToken(24);
-  run("DELETE FROM auth_tokens WHERE user_id = ? AND type = ?", userId, type);
-  run(
+  await run("DELETE FROM auth_tokens WHERE user_id = ? AND type = ?", userId, type);
+  await run(
     "INSERT INTO auth_tokens (user_id, type, token_hash, expires_at) VALUES (?, ?, ?, datetime('now', ?))",
     userId,
     type,
@@ -184,19 +184,19 @@ export function createAuthToken(userId: number, type: AuthTokenType, hours: numb
 }
 
 /** Validates and consumes a token atomically. Returns the owning user id or null. */
-export function consumeAuthToken(raw: string, type: AuthTokenType): number | null {
-  const row = one<{ id: number; user_id: number }>(
+export async function consumeAuthToken(raw: string, type: AuthTokenType): Promise<number | null> {
+  const row = await one<{ id: number; user_id: number }>(
     "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND type = ? AND used_at IS NULL AND expires_at > datetime('now')",
     sha256(raw),
     type
   );
   if (!row) return null;
-  const claimed = run("UPDATE auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL", row.id);
+  const claimed = await run("UPDATE auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL", row.id);
   if (claimed.changes !== 1) return null;
   return row.user_id;
 }
 
-export function userById(id: number): SessionUser | null {
-  const row = one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, id);
+export async function userById(id: number): Promise<SessionUser | null> {
+  const row = await one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, id);
   return row ? toSessionUser(row) : null;
 }

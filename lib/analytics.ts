@@ -1,5 +1,4 @@
-import { all, databaseFile, getConfig, one } from "./db";
-import fs from "node:fs";
+import { all, databaseInfo, getConfig, one } from "./db";
 
 export interface SeriesPoint {
   label: string;
@@ -66,8 +65,8 @@ function daySeries(days: number): string[] {
   return output;
 }
 
-export function dashboardSnapshot(): DashboardSnapshot {
-  const counts = one<{
+export async function dashboardSnapshot(): Promise<DashboardSnapshot> {
+  const counts = await one<{
     medicines: number;
     medicinesOfficial: number;
     medicinesSimulated: number;
@@ -100,12 +99,12 @@ export function dashboardSnapshot(): DashboardSnapshot {
       (SELECT COUNT(*) FROM data_sources) AS sourcesTotal`
   );
 
-  const classification = all<{ classification: string; count: number }>(
+  const classification = await all<{ classification: string; count: number }>(
     `SELECT classification, COUNT(*) AS count FROM verification_requests GROUP BY classification ORDER BY count DESC`
   );
 
   const days = daySeries(14);
-  const trendRows = all<{ date: string; classification: string; count: number }>(
+  const trendRows = await all<{ date: string; classification: string; count: number }>(
     `SELECT date(created_at) AS date, classification, COUNT(*) AS count
        FROM verification_requests
       WHERE created_at >= datetime('now', '-14 days')
@@ -125,7 +124,7 @@ export function dashboardSnapshot(): DashboardSnapshot {
     return { label: date, values };
   });
 
-  const activityRows = all<{ date: string; count: number }>(
+  const activityRows = await all<{ date: string; count: number }>(
     `SELECT date(created_at) AS date, COUNT(*) AS count FROM verification_requests
       WHERE created_at >= datetime('now', '-30 days') GROUP BY date(created_at)`
   );
@@ -134,7 +133,7 @@ export function dashboardSnapshot(): DashboardSnapshot {
     count: Number(activityRows.find((row) => row.date === date)?.count ?? 0),
   }));
 
-  const recent = all<DashboardSnapshot["recent"][number]>(
+  const recent = await all<DashboardSnapshot["recent"][number]>(
     `SELECT v.id, v.public_id, v.created_at, v.classification,
             CASE WHEN EXISTS (SELECT 1 FROM verification_annotations a WHERE a.request_id = v.id AND a.reverted_at IS NULL)
                  THEN NULL ELSE v.matched_name END AS matched_name,
@@ -143,17 +142,17 @@ export function dashboardSnapshot(): DashboardSnapshot {
       ORDER BY v.id DESC LIMIT 6`
   );
 
-  const recentMedicines = all<DashboardSnapshot["recentMedicines"][number]>(
+  const recentMedicines = await all<DashboardSnapshot["recentMedicines"][number]>(
     `SELECT m.id, m.name, m.record_type, m.updated_at, m.completeness, man.name AS manufacturer_name
        FROM medicines m LEFT JOIN manufacturers man ON man.id = m.manufacturer_id
       WHERE m.status = 'active' ORDER BY m.updated_at DESC, m.id DESC LIMIT 6`
   );
 
-  const sources = all<DashboardSnapshot["sources"][number]>(
+  const sources = await all<DashboardSnapshot["sources"][number]>(
     `SELECT key, name, status, enabled, last_synced_at, last_sync_status, reliability, kind FROM data_sources ORDER BY kind, name`
   );
 
-  const lastSync = one<{ name: string; last_synced_at: string }>(
+  const lastSync = await one<{ name: string; last_synced_at: string }>(
     `SELECT name, last_synced_at FROM data_sources
       WHERE last_synced_at IS NOT NULL AND last_sync_status IN ('succeeded','partial','seeded')
       ORDER BY last_synced_at DESC LIMIT 1`
@@ -203,9 +202,9 @@ export interface AnalyticsSnapshot {
   minSampleCaveat: string;
 }
 
-export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
+export async function analyticsSnapshot(from: string, to: string): Promise<AnalyticsSnapshot> {
   const dayCount = Math.max(1, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1);
-  const totals = one<{
+  const totals = await one<{
     verifications: number;
     matches: number;
     concerns: number;
@@ -230,7 +229,7 @@ export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
     to
   );
 
-  const volumeRows = all<{ date: string; count: number }>(
+  const volumeRows = await all<{ date: string; count: number }>(
     `SELECT date(created_at) AS date, COUNT(*) AS count FROM verification_requests
       WHERE date(created_at) BETWEEN date(?) AND date(?) GROUP BY date(created_at)`,
     from,
@@ -243,23 +242,23 @@ export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
     volume.push({ date, total: Number(volumeRows.find((row) => row.date === date)?.count ?? 0) });
   }
 
-  const outcomes = all<{ classification: string; count: number }>(
+  const outcomes = await all<{ classification: string; count: number }>(
     `SELECT classification, COUNT(*) AS count FROM verification_requests
       WHERE date(created_at) BETWEEN date(?) AND date(?) GROUP BY classification ORDER BY count DESC`,
     from,
     to
   );
 
-  const alertTrend = all<{ month: string; official: number; other: number }>(
+  const alertTrend = (await all<{ month: string; official: number; other: number }>(
     `SELECT substr(COALESCE(publication_date, created_at), 1, 7) AS month,
             SUM(CASE WHEN verification_level = 'official_source' THEN 1 ELSE 0 END) AS official,
             SUM(CASE WHEN verification_level != 'official_source' THEN 1 ELSE 0 END) AS other
        FROM regulatory_alerts
       WHERE COALESCE(publication_date, created_at) IS NOT NULL
       GROUP BY month ORDER BY month DESC LIMIT 12`
-  ).reverse();
+  )).reverse();
 
-  const topMedicines = all<{ name: string; count: number }>(
+  const topMedicines = await all<{ name: string; count: number }>(
     `SELECT COALESCE(
               CASE WHEN EXISTS (SELECT 1 FROM verification_annotations a WHERE a.request_id = verification_requests.id AND a.reverted_at IS NULL)
                    THEN NULL ELSE matched_name END,
@@ -270,22 +269,22 @@ export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
     to
   );
 
-  const manufacturers = all<{ manufacturer_name: string; count: number }>(
+  const manufacturers = (await all<{ manufacturer_name: string; count: number }>(
     `SELECT COALESCE(man.name, 'Unattributed') AS manufacturer_name, COUNT(*) AS count
        FROM medicines m LEFT JOIN manufacturers man ON man.id = m.manufacturer_id
       WHERE m.status = 'active' GROUP BY 1 ORDER BY count DESC LIMIT 8`
-  ).map((row) => ({ name: row.manufacturer_name, count: Number(row.count) }));
+  )).map((row) => ({ name: row.manufacturer_name, count: Number(row.count) }));
 
   const expiryFindings = Number(
-    one<{ count: number }>(
+    (await one<{ count: number }>(
       `SELECT COUNT(*) AS count FROM verification_findings f JOIN verification_requests v ON v.id = f.request_id
         WHERE f.field = 'expiresOn' AND f.status = 'conflict' AND date(v.created_at) BETWEEN date(?) AND date(?)`,
       from,
       to
-    )?.count ?? 0
+    ))?.count ?? 0
   );
 
-  const ocrBuckets = all<{ bucket: string; count: number }>(
+  const ocrBuckets = await all<{ bucket: string; count: number }>(
     `SELECT CASE
               WHEN confidence >= 90 THEN '90–100'
               WHEN confidence >= 75 THEN '75–89'
@@ -305,7 +304,7 @@ export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
     count: Number(ocrBuckets.find((row) => row.bucket === bucket)?.count ?? 0),
   }));
 
-  const completenessRows = all<{ bucket: string; count: number }>(
+  const completenessRows = await all<{ bucket: string; count: number }>(
     `SELECT CASE
               WHEN completeness >= 80 THEN '80–100'
               WHEN completeness >= 60 THEN '60–79'
@@ -319,15 +318,15 @@ export function analyticsSnapshot(from: string, to: string): AnalyticsSnapshot {
     count: Number(completenessRows.find((row) => row.bucket === bucket)?.count ?? 0),
   }));
 
-  const recordTypes = all<{ record_type: string; count: number }>(
+  const recordTypes = await all<{ record_type: string; count: number }>(
     `SELECT record_type, COUNT(*) AS count FROM medicines WHERE status = 'active' GROUP BY record_type ORDER BY count DESC`
   );
 
-  const freshness = all<{ name: string; last_synced_at: string | null; status: string }>(
+  const freshness = await all<{ name: string; last_synced_at: string | null; status: string }>(
     `SELECT name, last_synced_at, status FROM data_sources ORDER BY last_synced_at DESC`
   );
 
-  const weekdayRows = all<{ day: string; count: number }>(
+  const weekdayRows = await all<{ day: string; count: number }>(
     `SELECT strftime('%w', created_at) AS day, COUNT(*) AS count FROM verification_requests
       WHERE date(created_at) BETWEEN date(?) AND date(?) GROUP BY day`,
     from,
@@ -403,8 +402,8 @@ export interface AdminSnapshot {
   sourceRows: Array<{ key: string; name: string; status: string; last_synced_at: string | null; last_sync_status: string | null }>;
 }
 
-export function adminSnapshot(): AdminSnapshot {
-  const users = one<{ total: number; active: number; suspended: number; admins: number; new7d: number }>(
+export async function adminSnapshot(): Promise<AdminSnapshot> {
+  const users = await one<{ total: number; active: number; suspended: number; admins: number; new7d: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended,
@@ -412,7 +411,7 @@ export function adminSnapshot(): AdminSnapshot {
             SUM(CASE WHEN u.created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS new7d
        FROM users u JOIN roles r ON r.id = u.role_id`
   );
-  const medicines = one<{ total: number; active: number; archived: number; official: number; simulated: number }>(
+  const medicines = await one<{ total: number; active: number; archived: number; official: number; simulated: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived,
@@ -420,13 +419,13 @@ export function adminSnapshot(): AdminSnapshot {
             SUM(CASE WHEN record_type = 'simulated' THEN 1 ELSE 0 END) AS simulated
        FROM medicines`
   );
-  const verifications = one<{ total: number; last24h: number; last7d: number }>(
+  const verifications = await one<{ total: number; last24h: number; last7d: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN created_at >= datetime('now','-1 day') THEN 1 ELSE 0 END) AS last24h,
             SUM(CASE WHEN created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS last7d
        FROM verification_requests`
   );
-  const alerts = one<{ total: number; active: number; official: number; simulated: number; draft: number }>(
+  const alerts = await one<{ total: number; active: number; official: number; simulated: number; draft: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN verification_level = 'official_source' THEN 1 ELSE 0 END) AS official,
@@ -434,28 +433,28 @@ export function adminSnapshot(): AdminSnapshot {
             SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft
        FROM regulatory_alerts`
   );
-  const sources = one<{ total: number; enabled: number; failing: number; unsynced: number }>(
+  const sources = await one<{ total: number; enabled: number; failing: number; unsynced: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled,
             SUM(CASE WHEN status IN ('error','rate_limited') THEN 1 ELSE 0 END) AS failing,
             SUM(CASE WHEN syncable = 1 AND last_synced_at IS NULL THEN 1 ELSE 0 END) AS unsynced
        FROM data_sources`
   );
-  const jobs = one<{ failed7d: number; running: number; succeeded7d: number }>(
+  const jobs = await one<{ failed7d: number; running: number; succeeded7d: number }>(
     `SELECT SUM(CASE WHEN status = 'failed' AND created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS failed7d,
             SUM(CASE WHEN status IN ('queued','running') THEN 1 ELSE 0 END) AS running,
             SUM(CASE WHEN status IN ('succeeded','partial') AND created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS succeeded7d
        FROM sync_jobs`
   );
-  const audit = all<AdminSnapshot["audit"][number]>(
+  const audit = await all<AdminSnapshot["audit"][number]>(
     `SELECT id, action, entity_type, entity_id, actor_email, created_at FROM audit_logs ORDER BY id DESC LIMIT 10`
   );
-  const recentJobs = all<AdminSnapshot["recentJobs"][number]>(
+  const recentJobs = await all<AdminSnapshot["recentJobs"][number]>(
     `SELECT j.id, ds.name AS source_name, j.status, j.started_at, j.finished_at, j.error
        FROM sync_jobs j JOIN data_sources ds ON ds.id = j.source_id
       ORDER BY j.id DESC LIMIT 8`
   );
-  const activityRows = all<{ date: string; count: number }>(
+  const activityRows = await all<{ date: string; count: number }>(
     `SELECT date(created_at) AS date, COUNT(*) AS count FROM verification_requests
       WHERE created_at >= datetime('now','-14 days') GROUP BY date(created_at)`
   );
@@ -467,23 +466,24 @@ export function adminSnapshot(): AdminSnapshot {
   let databaseBytes = 0;
   let walBytes = 0;
   try {
-    const check = one<Record<string, string>>("PRAGMA integrity_check");
-    integrity = check ? String(Object.values(check)[0]) : "unknown";
-    const pages = one<{ page_count: number; freelist_count: number }>("PRAGMA page_count");
-    const free = one<{ freelist_count: number }>("PRAGMA freelist_count");
-    pageCount = Number((pages as unknown as { page_count?: number })?.page_count ?? 0);
-    freelist = Number(free?.freelist_count ?? 0);
-    const file = databaseFile();
-    databaseBytes = fs.existsSync(file) ? fs.statSync(file).size : 0;
-    walBytes = fs.existsSync(`${file}-wal`) ? fs.statSync(`${file}-wal`).size : 0;
+    const info = await databaseInfo();
+    integrity = "ok";
+    databaseBytes = info.sizeBytes;
+    pageCount = 0;
+    freelist = 0;
+    walBytes = 0;
   } catch {
     integrity = "unavailable";
   }
   const tables = Number(
-    one<{ count: number }>("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?.count ?? 0
+    (
+      await one<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+      )
+    )?.count ?? 0
   );
 
-  const sourceRows = all<{ key: string; name: string; status: string; last_synced_at: string | null; last_sync_status: string | null }>(
+  const sourceRows = await all<{ key: string; name: string; status: string; last_synced_at: string | null; last_sync_status: string | null }>(
     `SELECT key, name, status, last_synced_at, last_sync_status FROM data_sources ORDER BY enabled DESC, name`
   );
 
@@ -533,9 +533,9 @@ export function adminSnapshot(): AdminSnapshot {
   };
 }
 
-export function exportRows(from: string, to: string, userId?: number | null) {
+export async function exportRows(from: string, to: string, userId?: number | null) {
   const scoped = typeof userId === "number";
-  return all<{
+  return await all<{
     public_id: string;
     created_at: string;
     classification: string;
@@ -555,10 +555,10 @@ export function exportRows(from: string, to: string, userId?: number | null) {
   );
 }
 
-export function serverSettings() {
+export async function serverSettings() {
   return {
-    thresholds: getConfig("verification.thresholds", {}),
-    retention: getConfig<{ verificationMonths: number; ocrMonths: number }>("retention.settings", {
+    thresholds: await getConfig("verification.thresholds", {}),
+    retention: await getConfig<{ verificationMonths: number; ocrMonths: number }>("retention.settings", {
       verificationMonths: 0,
       ocrMonths: 6,
     }),

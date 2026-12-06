@@ -10,7 +10,7 @@ export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
   const includeArchived = params.get("includeArchived") === "1" && ["admin", "super_admin"].includes(user.roleKey);
 
-  const rows = all<Record<string, unknown>>(
+  const rows = await all<Record<string, unknown>>(
     `SELECT m.name, m.brand, m.composition, m.strength, m.dosage_form, man.name AS manufacturer,
             (SELECT number FROM licences l WHERE l.manufacturer_id = m.manufacturer_id ORDER BY l.id LIMIT 1) AS licence,
             m.category, m.record_type, m.status, ds.name AS source, m.source_ref, m.completeness,

@@ -3,32 +3,46 @@
   "version": "1.0.0",
   "private": true,
   "description": "EvideX — medicine intelligence, verification and regulatory monitoring platform",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3000",
-    "build": "next build",
+    "build": "npm run ocr:setup && next build",
     "start": "next start -H 127.0.0.1 -p 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "admin:create": "node scripts/create-admin.mjs",
     "ocr:setup": "node scripts/setup-ocr.mjs",
-    "db:backup": "node scripts/backup-db.mjs"
+    "ocr:check": "node scripts/setup-ocr.mjs --check",
+    "test:neon": "vitest run tests/neon-connection.test.ts",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:migrate:postgres": "node scripts/migrate-sqlite-to-postgres.mjs"
   },
   "dependencies": {
     "@fontsource/dm-serif-display": "^5.1.0",
     "@fontsource/inter": "^5.1.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "@tesseract.js-data/eng": "^1.0.0",
     "next": "^15.5.4",
+    "nodemailer": "^7.0.13",
     "pdfkit": "^0.15.1",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tesseract.js": "^5.1.1",
+    "ws": "^8.23.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/nodemailer": "^7.0.12",
     "@types/pdfkit": "^0.13.5",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",

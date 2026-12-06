@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Provisions or updates the initial Super Administrator.
+ * Provisions or updates the initial Super Administrator in PostgreSQL.
  *
  *   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='...' npm run admin:create
  *
@@ -8,10 +8,10 @@
  * hardcoded; when ADMIN_PASSWORD is omitted a strong password is generated once
  * and printed. The script never prints an existing password.
  */
-import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
+import pg from "pg";
 
 function loadEnv() {
   for (const file of [".env.local", ".env"]) {
@@ -64,48 +64,68 @@ if (password.length < 10) {
   process.exit(1);
 }
 
-const dbPath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "evidex.db");
-mkdirSync(path.dirname(dbPath), { recursive: true });
-const db = new DatabaseSync(dbPath);
-db.exec("PRAGMA journal_mode = WAL");
-db.exec("PRAGMA foreign_keys = ON");
-db.exec(readFileSync(path.join(process.cwd(), "db", "schema.sql"), "utf8"));
-
-const roles = [
-  ["standard_user", "Standard User", 10, "General access: verify medicines, read the reference database, alerts and own reports."],
-  ["pharmacist", "Pharmacist / Professional", 20, "Professional access for pharmacy workflows, including batch-level review and exports."],
-  ["analyst", "Analyst", 30, "Regulatory intelligence work: alert intake, source synchronisation and all verification records."],
-  ["admin", "Administrator", 40, "Operational administration: users, medicine records, alert publication and configuration review."],
-  ["super_admin", "Super Administrator", 50, "Full platform authority including data-source credentials, configuration and audit access."],
-];
-const insertRole = db.prepare(
-  `INSERT INTO roles (key, name, rank, description) VALUES (?, ?, ?, ?)
-   ON CONFLICT(key) DO UPDATE SET name = excluded.name, rank = excluded.rank`
-);
-for (const role of roles) insertRole.run(...role);
-
-const superAdmin = db.prepare("SELECT id FROM roles WHERE key = 'super_admin'").get();
-const existing = db.prepare("SELECT id FROM users WHERE lower(email) = ?").get(email);
-
-if (existing) {
-  db.prepare(
-    "UPDATE users SET password_hash = ?, role_id = ?, status = 'active', email_verified_at = COALESCE(email_verified_at, datetime('now')), failed_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?"
-  ).run(hashPassword(password), superAdmin.id, existing.id);
-  console.log(`Updated existing account ${email} as Super Administrator. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
-} else {
-  const name = process.env.ADMIN_NAME?.trim() || "EvideX Administrator";
-  db.prepare(
-    `INSERT INTO users (email, password_hash, name, role_id, status, email_verified_at)
-     VALUES (?, ?, ?, ?, 'active', datetime('now'))`
-  ).run(email, hashPassword(password), name, superAdmin.id);
-  console.log(`Created Super Administrator ${email}. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  console.error("DATABASE_URL must be set (Neon or local PostgreSQL).");
+  process.exit(1);
 }
 
-if (generated) {
-  console.log("");
-  console.log("One-time generated password (store it in a password manager, then rotate):");
-  console.log(password);
-  console.log("");
-}
+const local = /(?:localhost|127\.0\.0\.1|::1)/.test(databaseUrl);
+const client = new pg.Client({
+  connectionString: databaseUrl,
+  ssl: local ? undefined : { rejectUnauthorized: true },
+});
+await client.connect();
 
-db.close();
+try {
+  await client.query(readFileSync(path.join(process.cwd(), "db", "schema.postgres.sql"), "utf8"));
+
+  const roles = [
+    ["standard_user", "Standard User", 10, "General access: verify medicines, read the reference database, alerts and own reports."],
+    ["pharmacist", "Pharmacist / Professional", 20, "Professional access for pharmacy workflows, including batch-level review and exports."],
+    ["analyst", "Analyst", 30, "Regulatory intelligence work: alert intake, source synchronisation and all verification records."],
+    ["admin", "Administrator", 40, "Operational administration: users, medicine records, alert publication and configuration review."],
+    ["super_admin", "Super Administrator", 50, "Full platform authority including data-source credentials, configuration and audit access."],
+  ];
+  for (const role of roles) {
+    await client.query(
+      `INSERT INTO roles (key, name, rank, description) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (key) DO UPDATE SET name = excluded.name, rank = excluded.rank, description = excluded.description`,
+      role
+    );
+  }
+
+  const superAdmin = await client.query("SELECT id FROM roles WHERE key = 'super_admin'");
+  const roleId = superAdmin.rows[0]?.id;
+  if (!roleId) throw new Error("super_admin role could not be created.");
+
+  const existing = await client.query("SELECT id FROM users WHERE lower(email) = $1", [email]);
+  if (existing.rows.length) {
+    await client.query(
+      `UPDATE users SET password_hash = $1, role_id = $2, status = 'active',
+              email_verified_at = COALESCE(email_verified_at, to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')),
+              failed_attempts = 0, locked_until = NULL,
+              updated_at = to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
+        WHERE id = $3`,
+      [hashPassword(password), roleId, existing.rows[0].id]
+    );
+    console.log(`Updated existing account ${email} as Super Administrator. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
+  } else {
+    const name = process.env.ADMIN_NAME?.trim() || "EvideX Administrator";
+    await client.query(
+      `INSERT INTO users (email, password_hash, name, role_id, status, email_verified_at)
+       VALUES ($1, $2, $3, $4, 'active', to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))`,
+      [email, hashPassword(password), name, roleId]
+    );
+    console.log(`Created Super Administrator ${email}. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
+  }
+
+  if (generated) {
+    console.log("");
+    console.log("One-time generated password (store it in a password manager, then rotate):");
+    console.log(password);
+    console.log("");
+  }
+} finally {
+  await client.end();
+}

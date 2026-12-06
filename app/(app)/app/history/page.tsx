@@ -31,7 +31,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Para
   const medicine = value(params, "medicine");
   const page = Math.max(1, Number(value(params, "page") ?? 1));
 
-  const result = listVerificationHistory({
+  const result = await listVerificationHistory({
     search: q,
     classification,
     from,
@@ -42,7 +42,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Para
     offset: (page - 1) * 20,
   });
 
-  const medicines = all<{ matched_name: string; count: number }>(
+  const medicines = await all<{ matched_name: string; count: number }>(
     `SELECT matched_name, COUNT(*) AS count FROM verification_requests v WHERE matched_name IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM verification_annotations a WHERE a.request_id = v.id AND a.reverted_at IS NULL)
       GROUP BY matched_name ORDER BY count DESC LIMIT 25`

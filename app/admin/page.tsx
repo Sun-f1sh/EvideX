@@ -18,7 +18,7 @@ const STATUS_TONE: Record<string, Tone> = {
 };
 
 export default async function AdminOverviewPage() {
-  const snapshot = adminSnapshot();
+  const snapshot = await adminSnapshot();
   const operational: Array<{ tone: Tone; title: string; detail: string; href: string }> = [];
 
   if (snapshot.jobs.failed7d > 0) {

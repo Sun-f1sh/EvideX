@@ -14,20 +14,20 @@ export const POST = route(async (request) => {
   if (!limit.allowed) throw new ApiError(429, "Too many attempts. Try again later.", "rate_limited");
 
   const body = await parseBody(request, resetPasswordSchema);
-  const userId = consumeAuthToken(body.token, "password_reset");
+  const userId = await consumeAuthToken(body.token, "password_reset");
   if (!userId) {
     throw new ApiError(400, "This reset link is invalid or has expired. Request a new one.", "invalid_token");
   }
 
-  run(
+  await run(
     "UPDATE users SET password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?",
     hashPassword(body.password),
     userId
   );
-  run("DELETE FROM sessions WHERE user_id = ?", userId);
-  run("UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", userId);
+  await run("DELETE FROM sessions WHERE user_id = ?", userId);
+  await run("UPDATE auth_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL", userId);
 
-  audit({
+  await audit({
     actorId: userId,
     action: "auth.password_reset_completed",
     entityType: "user",

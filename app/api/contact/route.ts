@@ -18,7 +18,7 @@ export const POST = route(async (request) => {
   }
 
   const body = await parseBody(request, contactSchema);
-  const inserted = run(
+  const inserted = await run(
     "INSERT INTO contact_messages (name, email, organisation, topic, message) VALUES (?, ?, ?, ?, ?)",
     body.name,
     body.email,
@@ -27,7 +27,7 @@ export const POST = route(async (request) => {
     body.message
   );
 
-  audit({
+  await audit({
     action: "contact.received",
     entityType: "contact_message",
     entityId: inserted.lastInsertRowid,

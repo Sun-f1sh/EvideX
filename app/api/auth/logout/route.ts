@@ -8,7 +8,7 @@ export const POST = route(async (request) => {
   const user = await getSessionUser();
   await clearSessionCookie();
   if (user) {
-    audit({
+    await audit({
       actorId: user.id,
       actorEmail: user.email,
       action: "auth.logout",

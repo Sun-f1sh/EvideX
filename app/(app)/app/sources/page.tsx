@@ -22,7 +22,7 @@ export default async function AppSourcesPage() {
   const user = await getSessionUser();
   const canManage = user ? can(user.roleKey, "sources.manage") : false;
 
-  const sources = all<{
+  const sources = await all<{
     id: number;
     key: string;
     name: string;
@@ -46,7 +46,7 @@ export default async function AppSourcesPage() {
        FROM data_sources ds ORDER BY ds.enabled DESC, ds.kind, ds.name`
   );
 
-  const jobs = all<{
+  const jobs = await all<{
     id: number;
     source_name: string;
     status: string;

@@ -9,7 +9,7 @@ export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
   const page = Math.max(1, Number(params.get("page") ?? 1));
   const pageSize = 30;
-  const result = queryAudit({
+  const result = await queryAudit({
     search: params.get("q") ?? undefined,
     action: params.get("action") ?? undefined,
     limit: pageSize,

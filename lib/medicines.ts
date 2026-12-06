@@ -60,7 +60,7 @@ const BASE_SELECT = `SELECT m.*, man.name AS manufacturer_name, ds.name AS sourc
   LEFT JOIN manufacturers man ON man.id = m.manufacturer_id
   LEFT JOIN data_sources ds ON ds.id = m.data_source_id`;
 
-export function searchMedicines(params: MedicineSearchParams) {
+export async function searchMedicines(params: MedicineSearchParams) {
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(100, Math.max(5, params.pageSize ?? 20));
   const clauses: string[] = [];
@@ -91,13 +91,13 @@ export function searchMedicines(params: MedicineSearchParams) {
   const sort = SORTS[params.sort ?? "name"] ?? SORTS.name;
   const dir = params.dir === "desc" ? "DESC" : "ASC";
 
-  const rows = all<MedicineRow>(
+  const rows = await all<MedicineRow>(
     `${BASE_SELECT} ${where} ORDER BY ${sort} ${dir}, m.id DESC LIMIT ? OFFSET ?`,
     ...bindings,
     pageSize,
     (page - 1) * pageSize
   );
-  const total = one<{ count: number }>(
+  const total = await one<{ count: number }>(
     `SELECT COUNT(*) AS count FROM medicines m LEFT JOIN manufacturers man ON man.id = m.manufacturer_id
       LEFT JOIN data_sources ds ON ds.id = m.data_source_id ${where}`,
     ...bindings
@@ -105,13 +105,13 @@ export function searchMedicines(params: MedicineSearchParams) {
   return { rows, total: Number(total?.count ?? 0), page, pageSize };
 }
 
-export function medicineDetail(id: number): MedicineRow | null {
-  const row = one<MedicineRow>(`${BASE_SELECT} WHERE m.id = ?`, id);
+export async function medicineDetail(id: number): Promise<MedicineRow | null> {
+  const row = await one<MedicineRow>(`${BASE_SELECT} WHERE m.id = ?`, id);
   return row ?? null;
 }
 
-export function medicineBatches(medicineId: number) {
-  return all<{
+export async function medicineBatches(medicineId: number) {
+  return await all<{
     id: number;
     batch_number: string;
     manufactured_on: string | null;
@@ -128,8 +128,8 @@ export function medicineBatches(medicineId: number) {
   );
 }
 
-export function medicineAlerts(medicineId: number, name: string) {
-  return all<{
+export async function medicineAlerts(medicineId: number, name: string) {
+  return await all<{
     id: number;
     title: string;
     alert_type: string;
@@ -148,8 +148,8 @@ export function medicineAlerts(medicineId: number, name: string) {
   );
 }
 
-export function medicineHistory(medicineId: number, limit = 8) {
-  return all<{ id: number; public_id: string; classification: string; created_at: string; evidence_level: string | null }>(
+export async function medicineHistory(medicineId: number, limit = 8) {
+  return await all<{ id: number; public_id: string; classification: string; created_at: string; evidence_level: string | null }>(
     `SELECT id, public_id, classification, created_at, evidence_level FROM verification_requests
       WHERE matched_medicine_id = ? ORDER BY id DESC LIMIT ?`,
     medicineId,
@@ -157,10 +157,10 @@ export function medicineHistory(medicineId: number, limit = 8) {
   );
 }
 
-export function medicineSuggestions(query: string, limit = 6) {
+export async function medicineSuggestions(query: string, limit = 6) {
   if (!query.trim()) return [];
   const term = `%${query.trim()}%`;
-  return all<{
+  return await all<{
     id: number;
     name: string;
     brand: string | null;
@@ -201,23 +201,23 @@ function completenessOf(input: MedicineInput): number {
   return Math.round((fields / 9) * 100);
 }
 
-function ensureManufacturer(name: string | undefined | null): number | null {
+async function ensureManufacturer(name: string | undefined | null): Promise<number | null> {
   if (!name || !name.trim()) return null;
-  run(
+  await run(
     "INSERT INTO manufacturers (name, normalized_name) VALUES (?, ?) ON CONFLICT(normalized_name) DO NOTHING",
     name.trim(),
     normalizeName(name)
   );
   return (
-    one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", normalizeName(name))?.id ?? null
+    (await one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", normalizeName(name)))?.id ?? null
   );
 }
 
-export function createMedicine(input: MedicineInput, actorId: number): number {
-  return transaction(() => {
-    const manufacturerId = ensureManufacturer(input.manufacturerName);
+export async function createMedicine(input: MedicineInput, actorId: number): Promise<number> {
+  return transaction(async () => {
+    const manufacturerId = await ensureManufacturer(input.manufacturerName);
     const completeness = completenessOf(input);
-    const inserted = run(
+    const inserted = await run(
       `INSERT INTO medicines
         (name, brand, normalized_name, composition, strength, dosage_form, manufacturer_id, category, record_type, status,
          description, source_url, source_ref, retrieved_at, last_updated_at, completeness, risk_note, created_by)
@@ -242,7 +242,7 @@ export function createMedicine(input: MedicineInput, actorId: number): number {
     const medicineId = inserted.lastInsertRowid;
 
     for (const batch of input.batches ?? []) {
-      run(
+      await run(
         `INSERT INTO batches (medicine_id, batch_number, normalized_batch, manufactured_on, expires_on, status, notes, retrieved_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
         medicineId,
@@ -256,7 +256,7 @@ export function createMedicine(input: MedicineInput, actorId: number): number {
     }
 
     if (input.licenceNumber && manufacturerId) {
-      run(
+      await run(
         "INSERT INTO licences (number, type, holder, manufacturer_id, authority) VALUES (?, 'Recorded licence', ?, ?, 'Administrator entry')",
         input.licenceNumber,
         input.manufacturerName ?? null,
@@ -268,9 +268,9 @@ export function createMedicine(input: MedicineInput, actorId: number): number {
   });
 }
 
-export function updateMedicine(id: number, input: Partial<MedicineInput>, actorId: number): void {
-  transaction(() => {
-    const current = one<{
+export async function updateMedicine(id: number, input: Partial<MedicineInput>, actorId: number): Promise<void> {
+  await transaction(async () => {
+    const current = await one<{
       name: string;
       brand: string | null;
       composition: string | null;
@@ -310,9 +310,9 @@ export function updateMedicine(id: number, input: Partial<MedicineInput>, actorI
     };
 
     const manufacturerId =
-      input.manufacturerName !== undefined ? ensureManufacturer(input.manufacturerName) : current.manufacturer_id;
+      input.manufacturerName !== undefined ? await ensureManufacturer(input.manufacturerName) : current.manufacturer_id;
 
-    run(
+    await run(
       `UPDATE medicines SET name = ?, brand = ?, normalized_name = ?, composition = ?, strength = ?, dosage_form = ?,
               manufacturer_id = ?, category = ?, record_type = ?, status = ?, description = ?, source_url = ?, source_ref = ?,
               completeness = ?, risk_note = ?, last_updated_at = datetime('now'), updated_at = datetime('now')
@@ -336,13 +336,13 @@ export function updateMedicine(id: number, input: Partial<MedicineInput>, actorI
     );
 
     for (const batch of input.batches ?? []) {
-      const existing = one<{ id: number }>(
+      const existing = await one<{ id: number }>(
         "SELECT id FROM batches WHERE medicine_id = ? AND normalized_batch = ?",
         id,
         normalizeBatch(batch.batchNumber)
       );
       if (existing) {
-        run(
+        await run(
           `UPDATE batches SET batch_number = ?, manufactured_on = ?, expires_on = ?, status = ?, notes = ?, updated_at = datetime('now')
             WHERE id = ?`,
           batch.batchNumber,
@@ -353,7 +353,7 @@ export function updateMedicine(id: number, input: Partial<MedicineInput>, actorI
           existing.id
         );
       } else {
-        run(
+        await run(
           `INSERT INTO batches (medicine_id, batch_number, normalized_batch, manufactured_on, expires_on, status, notes, retrieved_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
           id,
@@ -368,10 +368,10 @@ export function updateMedicine(id: number, input: Partial<MedicineInput>, actorI
     }
 
     if (merged.licenceNumber && manufacturerId) {
-      const licence = one<{ id: number }>("SELECT id FROM licences WHERE manufacturer_id = ? ORDER BY id LIMIT 1", manufacturerId);
-      if (licence) run("UPDATE licences SET number = ? WHERE id = ?", merged.licenceNumber, licence.id);
+      const licence = await one<{ id: number }>("SELECT id FROM licences WHERE manufacturer_id = ? ORDER BY id LIMIT 1", manufacturerId);
+      if (licence) await run("UPDATE licences SET number = ? WHERE id = ?", merged.licenceNumber, licence.id);
       else
-        run(
+        await run(
           "INSERT INTO licences (number, type, holder, manufacturer_id, authority) VALUES (?, 'Recorded licence', ?, ?, 'Administrator entry')",
           merged.licenceNumber,
           merged.manufacturerName ?? null,
@@ -379,24 +379,24 @@ export function updateMedicine(id: number, input: Partial<MedicineInput>, actorI
         );
     }
 
-    run("UPDATE medicines SET created_by = COALESCE(created_by, ?) WHERE id = ?", actorId, id);
+    await run("UPDATE medicines SET created_by = COALESCE(created_by, ?) WHERE id = ?", actorId, id);
   });
 }
 
-export function archiveMedicine(id: number): void {
-  run("UPDATE medicines SET status = 'archived', updated_at = datetime('now') WHERE id = ?", id);
+export async function archiveMedicine(id: number): Promise<void> {
+  await run("UPDATE medicines SET status = 'archived', updated_at = datetime('now') WHERE id = ?", id);
 }
 
-export function batchByNumber(medicineId: number, batchNumber: string) {
-  return one<{ id: number; batch_number: string; expires_on: string | null }>(
+export async function batchByNumber(medicineId: number, batchNumber: string) {
+  return await one<{ id: number; batch_number: string; expires_on: string | null }>(
     "SELECT id, batch_number, expires_on FROM batches WHERE medicine_id = ? AND normalized_batch = ?",
     medicineId,
     normalizeBatch(batchNumber)
   );
 }
 
-export function countMedicines(): { total: number; archived: number } {
-  const row = one<{ total: number; archived: number }>(
+export async function countMedicines(): Promise<{ total: number; archived: number }> {
+  const row = await one<{ total: number; archived: number }>(
     "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived FROM medicines"
   );
   return { total: Number(row?.total ?? 0), archived: Number(row?.archived ?? 0) };

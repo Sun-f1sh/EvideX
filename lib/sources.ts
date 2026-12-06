@@ -82,7 +82,7 @@ async function fetchJson(url: string): Promise<{ ok: boolean; status: number; bo
 
 export async function testSource(source: SourceRow): Promise<{ ok: boolean; status: string; message: string; latencyMs: number }> {
   if (source.key === "evidex-simulated") {
-    const count = one<{ count: number }>("SELECT COUNT(*) AS count FROM medicines WHERE data_source_id = ?", source.id);
+    const count = await one<{ count: number }>("SELECT COUNT(*) AS count FROM medicines WHERE data_source_id = ?", source.id);
     return {
       ok: true,
       status: "connected",
@@ -185,15 +185,15 @@ export async function lookupRxNorm(name: string): Promise<Array<{ name: string; 
   }
 }
 
-export function sourceByKey(key: string): SourceRow | undefined {
-  return one<SourceRow>("SELECT * FROM data_sources WHERE key = ?", key);
+export async function sourceByKey(key: string): Promise<SourceRow | undefined> {
+  return await one<SourceRow>("SELECT * FROM data_sources WHERE key = ?", key);
 }
 
-export function updateSourceStatus(key: string, status: string, syncStatus?: string | null): void {
+export async function updateSourceStatus(key: string, status: string, syncStatus?: string | null): Promise<void> {
   if (syncStatus === undefined) {
-    run("UPDATE data_sources SET status = ?, updated_at = datetime('now') WHERE key = ?", status, key);
+    await run("UPDATE data_sources SET status = ?, updated_at = datetime('now') WHERE key = ?", status, key);
   } else {
-    run(
+    await run(
       "UPDATE data_sources SET status = ?, last_sync_status = ?, last_synced_at = datetime('now'), updated_at = datetime('now') WHERE key = ?",
       status,
       syncStatus,
@@ -202,8 +202,8 @@ export function updateSourceStatus(key: string, status: string, syncStatus?: str
   }
 }
 
-export function runningJobFor(sourceId: number) {
-  return one<{ id: number; started_at: string }>(
+export async function runningJobFor(sourceId: number) {
+  return await one<{ id: number; started_at: string }>(
     "SELECT id, started_at FROM sync_jobs WHERE source_id = ? AND status IN ('queued','running') ORDER BY id DESC LIMIT 1",
     sourceId
   );
@@ -287,24 +287,31 @@ export async function runSync(options: {
   actorEmail?: string | null;
   mode?: "incremental" | "full";
 }): Promise<SyncOutcome> {
-  const source = sourceByKey(options.sourceKey);
+  const source = await sourceByKey(options.sourceKey);
   if (!source) throw new Error("Unknown data source.");
   if (!source.syncable) throw new Error("This source does not support scheduled synchronisation.");
   if (!source.enabled) throw new Error("Enable the source before synchronising.");
-  if (runningJobFor(source.id)) throw new Error("A synchronisation for this source is already running.");
+  // A crashed serverless invocation cannot leave a permanent running row.
+  await run(
+    `UPDATE sync_jobs SET status = 'failed', finished_at = datetime('now'),
+            error = COALESCE(error, 'Recovered stale job (no progress for 15 minutes).')
+      WHERE source_id = ? AND status IN ('queued','running') AND started_at < datetime('now','-15 minutes')`,
+    source.id
+  );
+  if (await runningJobFor(source.id)) throw new Error("A synchronisation for this source is already running.");
 
-  const settings = getConfig<{ pageSize: number; maxRecordsPerRun: number }>("sync.settings", {
+  const settings = await getConfig<{ pageSize: number; maxRecordsPerRun: number }>("sync.settings", {
     pageSize: 100,
     maxRecordsPerRun: 400,
   });
 
   const startedAt = new Date();
-  const jobId = run(
+  const jobId = (await run(
     "INSERT INTO sync_jobs (source_id, status, triggered_by, actor_id, started_at) VALUES (?, 'running', ?, ?, datetime('now'))",
     source.id,
     options.triggeredBy,
     options.actorId ?? null
-  ).lastInsertRowid;
+  )).lastInsertRowid;
 
   let seen = 0;
   let created = 0;
@@ -351,7 +358,7 @@ export async function runSync(options: {
           const severity =
             record.classification === "Class I" ? "critical" : record.classification === "Class II" ? "high" : "medium";
           const publication = formatFdaDate(record.report_date) ?? formatFdaDate(record.recall_initiation_date);
-          const existing = one<{ id: number }>(
+          const existing = await one<{ id: number }>(
             "SELECT id FROM regulatory_alerts WHERE data_source_id = ? AND external_ref = ?",
             source.id,
             record.recall_number
@@ -374,7 +381,7 @@ export async function runSync(options: {
 
           if (existing) {
             if (options.mode === "full") {
-              run(
+              await run(
                 `UPDATE regulatory_alerts SET title = ?, severity = ?, publication_date = ?, summary = ?, source_url = ?,
                         status = ?, scope = ?, batch_number = ?, retrieved_at = datetime('now'), last_checked_at = datetime('now'),
                         updated_at = datetime('now'), medicine_name = ?, manufacturer_name = ?, alert_type = ? WHERE id = ?`,
@@ -396,7 +403,7 @@ export async function runSync(options: {
               skipped += 1;
             }
           } else {
-            run(
+            await run(
               `INSERT INTO regulatory_alerts
                 (title, alert_type, medicine_name, batch_number, manufacturer_name, authority, publication_date, severity,
                  scope, source_url, data_source_id, external_ref, status, verification_level, summary, retrieved_at, last_checked_at)
@@ -457,7 +464,7 @@ export async function runSync(options: {
           const published = formatFdaDate(record.effective_time) ?? null;
           const sourceUrl = fdaUrl("https://api.fda.gov/drug/label.json", { search: `id:"${record.id}"`, limit: "1" }, false);
 
-          const existing = one<{ id: number }>(
+          const existing = await one<{ id: number }>(
             "SELECT id FROM medicines WHERE data_source_id = ? AND source_ref = ?",
             source.id,
             record.id
@@ -465,13 +472,13 @@ export async function runSync(options: {
 
           let manufacturerId: number | null = null;
           if (manufacturer) {
-            run(
+            await run(
               "INSERT INTO manufacturers (name, normalized_name, country) VALUES (?, ?, 'United States') ON CONFLICT(normalized_name) DO NOTHING",
               manufacturer,
               normalizeName(manufacturer)
             );
             manufacturerId =
-              one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", normalizeName(manufacturer))?.id ?? null;
+              (await one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", normalizeName(manufacturer)))?.id ?? null;
           }
 
           const completeness = [medicineName, composition, dosageForm, manufacturer, published].filter(Boolean).length;
@@ -479,7 +486,7 @@ export async function runSync(options: {
 
           if (existing) {
             if (options.mode === "full") {
-              run(
+              await run(
                 `UPDATE medicines SET name = ?, brand = ?, normalized_name = ?, composition = ?, dosage_form = ?,
                         manufacturer_id = ?, description = ?, published_at = ?, last_updated_at = datetime('now'),
                         completeness = ?, source_url = ?, retrieved_at = datetime('now'), updated_at = datetime('now')
@@ -501,7 +508,7 @@ export async function runSync(options: {
               skipped += 1;
             }
           } else {
-            run(
+            await run(
               `INSERT INTO medicines
                 (name, brand, normalized_name, composition, strength, dosage_form, manufacturer_id, category, record_type,
                  status, description, data_source_id, source_url, source_ref, retrieved_at, published_at, last_updated_at, completeness)
@@ -542,7 +549,7 @@ export async function runSync(options: {
   const durationMs = Date.now() - startedAt.getTime();
   log(`Finished with status=${status} seen=${seen} created=${created} updated=${updated} skipped=${skipped}.`);
 
-  run(
+  await run(
     `UPDATE sync_jobs SET status = ?, finished_at = datetime('now'), records_seen = ?, records_created = ?, records_updated = ?,
             records_skipped = ?, error = ?, log = ? WHERE id = ?`,
     status,
@@ -555,7 +562,7 @@ export async function runSync(options: {
     jobId
   );
 
-  run(
+  await run(
     `UPDATE data_sources SET status = ?, last_sync_status = ?, last_synced_at = datetime('now'), updated_at = datetime('now')
       WHERE id = ?`,
     status === "failed" ? "error" : "connected",
@@ -563,7 +570,7 @@ export async function runSync(options: {
     source.id
   );
 
-  audit({
+  await audit({
     actorId: options.actorId ?? null,
     actorEmail: options.actorEmail ?? null,
     action: "source.synchronised",
@@ -575,6 +582,6 @@ export async function runSync(options: {
   return { jobId, status, seen, created, updated, skipped, error, durationMs };
 }
 
-export function syncableSources(): SourceRow[] {
-  return all<SourceRow>("SELECT * FROM data_sources WHERE enabled = 1 AND syncable = 1 ORDER BY id");
+export async function syncableSources(): Promise<SourceRow[]> {
+  return await all<SourceRow>("SELECT * FROM data_sources WHERE enabled = 1 AND syncable = 1 ORDER BY id");
 }

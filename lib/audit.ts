@@ -11,10 +11,10 @@ export interface AuditEntry {
 }
 
 /** Audit rows are append-only: no update or delete path exists in the application. */
-export function audit(entry: AuditEntry): void {
+export async function audit(entry: AuditEntry): Promise<void> {
   try {
     const metadata = sanitize(entry.metadata ?? {});
-    run(
+    await run(
       "INSERT INTO audit_logs (actor_id, actor_email, action, entity_type, entity_id, metadata_json, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
       entry.actorId ?? null,
       entry.actorEmail ?? null,
@@ -57,7 +57,7 @@ export interface AuditRow {
   created_at: string;
 }
 
-export function queryAudit(options: { search?: string; action?: string; limit: number; offset: number }) {
+export async function queryAudit(options: { search?: string; action?: string; limit: number; offset: number }) {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
   if (options.search) {
@@ -70,12 +70,12 @@ export function queryAudit(options: { search?: string; action?: string; limit: n
     params.push(options.action);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const rows = all<AuditRow>(
+  const rows = await all<AuditRow>(
     `SELECT * FROM audit_logs ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
     ...params,
     options.limit,
     options.offset
   );
-  const total = one<{ count: number }>(`SELECT COUNT(*) AS count FROM audit_logs ${where}`, ...params);
+  const total = await one<{ count: number }>(`SELECT COUNT(*) AS count FROM audit_logs ${where}`, ...params);
   return { rows, total: Number(total?.count ?? 0) };
 }

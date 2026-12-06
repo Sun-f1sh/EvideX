@@ -26,7 +26,7 @@ export const GET = route(async (request) => {
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
-  const rows = all<Record<string, unknown>>(
+  const rows = await all<Record<string, unknown>>(
     `SELECT j.*, ds.name AS source_name, ds.key AS source_key, ds.syncable, ds.enabled,
             u.email AS actor_email
        FROM sync_jobs j JOIN data_sources ds ON ds.id = j.source_id LEFT JOIN users u ON u.id = j.actor_id
@@ -35,7 +35,7 @@ export const GET = route(async (request) => {
     pageSize,
     (page - 1) * pageSize
   );
-  const total = one<{ count: number }>(
+  const total = await one<{ count: number }>(
     `SELECT COUNT(*) AS count FROM sync_jobs j JOIN data_sources ds ON ds.id = j.source_id ${where}`,
     ...bindings
   );
@@ -47,7 +47,7 @@ const retrySchema = z.object({ jobId: z.number().int().positive() });
 export const POST = route(async (request) => {
   const user = await requirePermission("sources.sync");
   const body = await parseBody(request, retrySchema);
-  const job = one<{ id: number; source_key: string; status: string }>(
+  const job = await one<{ id: number; source_key: string; status: string }>(
     "SELECT j.id, ds.key AS source_key, j.status FROM sync_jobs j JOIN data_sources ds ON ds.id = j.source_id WHERE j.id = ?",
     body.jobId
   );
@@ -66,7 +66,7 @@ export const POST = route(async (request) => {
     mode: "incremental",
   });
 
-  audit({
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "job.retried",

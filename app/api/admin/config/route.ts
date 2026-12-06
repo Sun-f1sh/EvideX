@@ -6,8 +6,8 @@ import { configSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
-function readAll() {
-  const rows = all<{ key: string; value_json: string; updated_at: string }>(
+async function readAll() {
+  const rows = await all<{ key: string; value_json: string; updated_at: string }>(
     "SELECT key, value_json, updated_at FROM app_config ORDER BY key"
   );
   const config: Record<string, unknown> = {};
@@ -23,7 +23,7 @@ function readAll() {
 
 export const GET = route(async () => {
   await requirePermission("config.read");
-  const data = readAll();
+  const data = await readAll();
   return json({
     ...data,
     environment: {
@@ -58,14 +58,14 @@ export const PATCH = route(async (request) => {
               : section === "system"
                 ? "system.settings"
                 : "sync.settings";
-    const current = getConfig<Record<string, unknown>>(key, {});
+    const current = await getConfig<Record<string, unknown>>(key, {});
     before[key] = current;
     const merged = { ...current, ...incoming };
-    setConfig(key, merged, user.id);
+    await setConfig(key, merged, user.id);
     changed.push(key);
   }
 
-  audit({
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: changed.includes("verification.thresholds") ? "config.verification_changed" : "config.updated",
@@ -75,5 +75,5 @@ export const PATCH = route(async (request) => {
     ip: clientIp(request),
   });
 
-  return json({ updated: changed, ...readAll() });
+  return json({ updated: changed, ...(await readAll()) });
 });

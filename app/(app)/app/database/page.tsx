@@ -26,9 +26,9 @@ export default async function DatabasePage({ searchParams }: { searchParams: Par
   const dir = value(params, "dir") ?? "asc";
   const page = Math.max(1, Number(value(params, "page") ?? 1));
 
-  const result = searchMedicines({ q, recordType, source, sort, dir, page, pageSize: 20 });
-  const sources = all<{ key: string; name: string }>("SELECT key, name FROM data_sources WHERE enabled = 1 ORDER BY name");
-  const typeCounts = all<{ record_type: string; count: number }>(
+  const result = await searchMedicines({ q, recordType, source, sort, dir, page, pageSize: 20 });
+  const sources = await all<{ key: string; name: string }>("SELECT key, name FROM data_sources WHERE enabled = 1 ORDER BY name");
+  const typeCounts = await all<{ record_type: string; count: number }>(
     "SELECT record_type, COUNT(*) AS count FROM medicines WHERE status = 'active' GROUP BY record_type"
   );
 

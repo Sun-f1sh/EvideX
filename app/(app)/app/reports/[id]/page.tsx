@@ -19,14 +19,14 @@ type Params = Promise<{ id: string }>;
 export default async function ReportDetailPage({ params }: { params: Params }) {
   const { id } = await params;
   const user = await getSessionUser();
-  const report = one<{ id: number; report_number: string; request_id: number; user_id: number | null; generated_at: string; title: string }>(
+  const report = await one<{ id: number; report_number: string; request_id: number; user_id: number | null; generated_at: string; title: string }>(
     "SELECT id, report_number, request_id, user_id, generated_at, title FROM reports WHERE id = ?",
     Number(id)
   );
   if (!report) notFound();
   if (user && report.user_id !== user.id && !can(user.roleKey, "reports.read_all")) notFound();
 
-  const detail = verificationDetail(report.request_id);
+  const detail = await verificationDetail(report.request_id);
   if (!detail) notFound();
 
   const alerts: ResultAlert[] = detail.alerts.map((alert) => ({

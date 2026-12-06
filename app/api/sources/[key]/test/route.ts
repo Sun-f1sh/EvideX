@@ -11,12 +11,12 @@ type Context = { params: Promise<{ key: string }> };
 export const POST = route<Context>(async (request, context) => {
   const user = await requirePermission("sources.manage");
   const { key } = await context.params;
-  const source = sourceByKey(key);
+  const source = await sourceByKey(key);
   if (!source) throw new ApiError(404, "Data source not found.", "not_found");
 
   const result = await testSource(source);
-  updateSourceStatus(source.key, result.status);
-  audit({
+  await updateSourceStatus(source.key, result.status);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "source.tested",

@@ -26,19 +26,19 @@ type Params = Promise<{ id: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
-  const medicine = medicineDetail(Number(id));
+  const medicine = await medicineDetail(Number(id));
   return { title: medicine ? medicine.name : "Reference record" };
 }
 
 export default async function MedicineDetailPage({ params }: { params: Params }) {
   const { id } = await params;
-  const medicine = medicineDetail(Number(id));
+  const medicine = await medicineDetail(Number(id));
   if (!medicine) notFound();
 
   const user = await getSessionUser();
-  const batches = medicineBatches(medicine.id);
-  const alerts = medicineAlerts(medicine.id, medicine.name);
-  const history = medicineHistory(medicine.id);
+  const batches = await medicineBatches(medicine.id);
+  const alerts = await medicineAlerts(medicine.id, medicine.name);
+  const history = await medicineHistory(medicine.id);
   const meta = RECORD_TYPE_META[medicine.record_type] ?? RECORD_TYPE_META.simulated;
   const today = todayIso();
 

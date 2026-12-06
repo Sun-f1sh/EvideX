@@ -8,7 +8,7 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-const dbPath = path.resolve(process.env.DATABASE_PATH || path.join(process.cwd(), "data", "evidex.db"));
+const dbPath = path.resolve(process.env.SQLITE_PATH || process.env.DATABASE_PATH || path.join(process.cwd(), "data", "evidex.db"));
 if (!existsSync(dbPath)) {
   console.error(`Database not found at ${dbPath}`);
   process.exit(1);

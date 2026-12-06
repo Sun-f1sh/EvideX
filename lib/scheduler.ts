@@ -1,49 +1,79 @@
-import { syncableSources, runSync } from "./sources";
+import { runSync, syncableSources } from "./sources";
 
-type SchedulerGlobal = { __evidexScheduler?: { timer: NodeJS.Timeout; initial: NodeJS.Timeout } };
-const store = globalThis as unknown as SchedulerGlobal;
+export interface ScheduledSourceResult {
+  source: string;
+  status: "succeeded" | "failed" | "partial" | "skipped";
+  created: number;
+  updated: number;
+  error?: string;
+}
 
-let running = false;
-
-async function runDueSources() {
-  if (running) return;
-  running = true;
-  try {
-    for (const source of syncableSources()) {
-      try {
-        const outcome = await runSync({ sourceKey: source.key, triggeredBy: "scheduler", mode: "incremental" });
-        console.info(`[evidex] scheduled sync ${source.key}: ${outcome.status} (created ${outcome.created})`);
-      } catch (error) {
-        // A source-level failure must not stop the remaining jobs.
-        console.error(`[evidex] scheduled sync ${source.key} failed:`, (error as Error).message);
-      }
-    }
-  } finally {
-    running = false;
-  }
+export interface ScheduledSyncResult {
+  status: "disabled" | "completed" | "partial";
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  sources: ScheduledSourceResult[];
 }
 
 /**
- * Scheduled ingestion for self-hosted deployments. In a serverless environment
- * this worker would move to an external scheduler; the dashboard always reports
- * the recorded last-sync time rather than assuming a live connection.
+ * Runs one scheduled synchronisation pass. Vercel Cron calls this through
+ * /api/cron/sync; there is deliberately no in-process timer, because a
+ * serverless instance can be frozen or replaced at any time.
+ *
+ * The route holds a PostgreSQL advisory lock, and each source also refuses to
+ * start while it already has a queued/running job. Stale jobs are recovered in
+ * runSync so a terminated invocation cannot block the next schedule.
  */
-export function startScheduler(): void {
-  if (store.__evidexScheduler) return;
+export async function runScheduledSync(options?: { deadlineMs?: number }): Promise<ScheduledSyncResult> {
+  const startedAt = new Date();
+  const deadline = Date.now() + (options?.deadlineMs ?? 50_000);
+
   if (process.env.AUTO_SYNC === "0") {
-    console.info("[evidex] automatic synchronisation disabled (AUTO_SYNC=0)");
-    return;
+    return {
+      status: "disabled",
+      startedAt: startedAt.toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: 0,
+      sources: [],
+    };
   }
-  const hours = Math.max(1, Number(process.env.SYNC_INTERVAL_HOURS ?? 6));
-  const intervalMs = hours * 3_600_000;
-  const initial = setTimeout(() => {
-    void runDueSources();
-  }, 90_000);
-  const timer = setInterval(() => {
-    void runDueSources();
-  }, intervalMs);
-  initial.unref();
-  timer.unref();
-  store.__evidexScheduler = { timer, initial };
-  console.info(`[evidex] synchronisation scheduler active every ${hours}h`);
+
+  const sources = await syncableSources();
+  const results: ScheduledSourceResult[] = [];
+
+  for (const source of sources) {
+    if (Date.now() >= deadline) {
+      results.push({ source: source.key, status: "skipped", created: 0, updated: 0, error: "Execution deadline reached." });
+      continue;
+    }
+    try {
+      const outcome = await runSync({ sourceKey: source.key, triggeredBy: "scheduler", mode: "incremental" });
+      results.push({
+        source: source.key,
+        status: outcome.status,
+        created: outcome.created,
+        updated: outcome.updated,
+        error: outcome.error ?? undefined,
+      });
+    } catch (error) {
+      // A source-level failure must not stop the remaining jobs.
+      results.push({
+        source: source.key,
+        status: "failed",
+        created: 0,
+        updated: 0,
+        error: (error as Error).message,
+      });
+    }
+  }
+
+  const failed = results.some((result) => result.status === "failed" || result.status === "skipped");
+  return {
+    status: failed ? "partial" : "completed",
+    startedAt: startedAt.toISOString(),
+    finishedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAt.getTime(),
+    sources: results,
+  };
 }

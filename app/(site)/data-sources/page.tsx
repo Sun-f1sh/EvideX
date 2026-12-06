@@ -53,15 +53,15 @@ const STATUS_LABEL: Record<string, string> = {
   not_configured: "Not configured",
 };
 
-export default function DataSourcesPage() {
-  const sources = all<SourceRow>(
+export default async function DataSourcesPage() {
+  const sources = await all<SourceRow>(
     `SELECT ds.*,
             (SELECT COUNT(*) FROM medicines m WHERE m.data_source_id = ds.id) AS medicine_count,
             (SELECT COUNT(*) FROM regulatory_alerts a WHERE a.data_source_id = ds.id) AS alert_count
        FROM data_sources ds ORDER BY ds.enabled DESC, ds.kind, ds.name`
   );
 
-  const jobs = all<{
+  const jobs = await all<{
     id: number;
     source_name: string;
     status: string;
@@ -81,7 +81,7 @@ export default function DataSourcesPage() {
 
   const connected = sources.filter((source) => source.status === "connected" && source.enabled);
   const unavailable = sources.filter((source) => source.status === "no_api");
-  const lastSync = one<{ name: string; last_synced_at: string }>(
+  const lastSync = await one<{ name: string; last_synced_at: string }>(
     `SELECT name, last_synced_at FROM data_sources WHERE last_synced_at IS NOT NULL ORDER BY last_synced_at DESC LIMIT 1`
   );
 

@@ -19,6 +19,10 @@ interface SeedMedicine {
  * Demonstration reference set. Every record is stored with record_type = 'simulated'
  * and is rendered with a "Simulated reference" label throughout the product.
  * These are not authenticated medicines and no regulatory body has validated them.
+ *
+ * They are seeded only when `demoSeedingEnabled()` is true, which is off by
+ * default in production so a live deployment never presents demo products as
+ * available reference data unless the operator opts in.
  */
 const SEED_MEDICINES: SeedMedicine[] = [
   {
@@ -532,6 +536,20 @@ const CONFIG_DEFAULTS: Array<[string, unknown]> = [
   ["sync.settings", { pageSize: 100, maxRecordsPerRun: 400, scheduleHours: 6 }],
 ];
 
+/**
+ * Whether simulated demonstration medicines and alerts may be seeded.
+ *
+ * Official reference infrastructure (data sources and configuration defaults)
+ * is always provisioned. Demonstration records are not, unless the deployment
+ * explicitly opts in with SEED_SIMULATED_DATA=1; production defaults to off.
+ */
+export function demoSeedingEnabled(): boolean {
+  const flag = process.env.SEED_SIMULATED_DATA?.trim().toLowerCase();
+  if (flag === "1" || flag === "true" || flag === "yes" || flag === "on") return true;
+  if (flag === "0" || flag === "false" || flag === "no" || flag === "off") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
 /** Evidence categories keep enforcement, label and terminology data separable. */
 function evidenceCategoryFor(key: string): string {
   if (key === "fda-openfda-enforcement") return "enforcement";
@@ -541,15 +559,14 @@ function evidenceCategoryFor(key: string): string {
   return "none";
 }
 
-export function seedReferenceData(db: Db): void {
-  const insertSource = db.prepare(
-    `INSERT OR IGNORE INTO data_sources
-      (key, name, kind, evidence_category, authority, description, base_url, docs_url, enabled, syncable, requires_key, credential_env,
-       status, coverage_note, reliability, rate_limit_note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
+export async function seedReferenceData(db: Db): Promise<void> {
   for (const source of DATA_SOURCES) {
-    insertSource.run(
+    await db.run(
+      `INSERT INTO data_sources
+        (key, name, kind, evidence_category, authority, description, base_url, docs_url, enabled, syncable, requires_key, credential_env,
+         status, coverage_note, reliability, rate_limit_note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (key) DO NOTHING`,
       source.key,
       source.name,
       source.kind,
@@ -569,41 +586,31 @@ export function seedReferenceData(db: Db): void {
     );
   }
 
-  const insertConfig = db.prepare("INSERT OR IGNORE INTO app_config (key, value_json) VALUES (?, ?)");
-  for (const [key, value] of CONFIG_DEFAULTS) insertConfig.run(key, JSON.stringify(value));
+  for (const [key, value] of CONFIG_DEFAULTS) {
+    await db.run("INSERT INTO app_config (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", key, JSON.stringify(value));
+  }
 
-  const existing = db.prepare("SELECT COUNT(*) AS count FROM medicines").get() as { count: number };
-  if (Number(existing.count) > 0) return;
+  if (!demoSeedingEnabled()) return;
 
-  const simulatedSource = db.prepare("SELECT id FROM data_sources WHERE key = ?").get("evidex-simulated") as
-    | { id: number }
-    | undefined;
+  const existing = await db.one<{ count: number }>("SELECT COUNT(*) AS count FROM medicines");
+  if (Number(existing?.count ?? 0) > 0) return;
 
-  const insertManufacturer = db.prepare(
-    "INSERT INTO manufacturers (name, normalized_name, country) VALUES (?, ?, ?) ON CONFLICT(normalized_name) DO NOTHING"
-  );
-  const manufacturerId = db.prepare("SELECT id FROM manufacturers WHERE normalized_name = ?");
-
-  const insertMedicine = db.prepare(
-    `INSERT INTO medicines
-      (name, brand, normalized_name, composition, strength, dosage_form, manufacturer_id, category, record_type, status,
-       description, data_source_id, source_ref, retrieved_at, published_at, last_updated_at, completeness)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'simulated', 'active', ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), ?)`
-  );
-  const insertBatch = db.prepare(
-    `INSERT INTO batches (medicine_id, batch_number, normalized_batch, manufactured_on, expires_on, status, notes, data_source_id, retrieved_at)
-     VALUES (?, ?, ?, ?, ?, 'active', ?, ?, datetime('now'))`
-  );
-  const insertLicence = db.prepare(
-    `INSERT INTO licences (number, type, holder, manufacturer_id, authority, valid_from, valid_to)
-     VALUES (?, 'Drug manufacturing licence', ?, ?, 'Simulated reference', NULL, NULL)`
-  );
+  const simulatedSource = await db.one<{ id: number }>("SELECT id FROM data_sources WHERE key = ?", "evidex-simulated");
 
   const medicineIds = new Map<string, number>();
 
   for (const medicine of SEED_MEDICINES) {
-    insertManufacturer.run(medicine.manufacturer, normalizeName(medicine.manufacturer), "India");
-    const manufacturer = manufacturerId.get(normalizeName(medicine.manufacturer)) as { id: number };
+    await db.run(
+      "INSERT INTO manufacturers (name, normalized_name, country) VALUES (?, ?, ?) ON CONFLICT(normalized_name) DO NOTHING",
+      medicine.manufacturer,
+      normalizeName(medicine.manufacturer),
+      "India"
+    );
+    const manufacturer = await db.one<{ id: number }>(
+      "SELECT id FROM manufacturers WHERE normalized_name = ?",
+      normalizeName(medicine.manufacturer)
+    );
+    if (!manufacturer) throw new Error(`Seed manufacturer missing: ${medicine.manufacturer}`);
     const completeness = [
       medicine.name,
       medicine.composition,
@@ -615,7 +622,11 @@ export function seedReferenceData(db: Db): void {
       medicine.batches.length ? "batch" : "",
     ].filter(Boolean).length;
 
-    const result = insertMedicine.run(
+    const result = await db.run(
+      `INSERT INTO medicines
+        (name, brand, normalized_name, composition, strength, dosage_form, manufacturer_id, category, record_type, status,
+         description, data_source_id, source_ref, retrieved_at, published_at, last_updated_at, completeness)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'simulated', 'active', ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), ?)`,
       medicine.name,
       medicine.brand ?? null,
       normalizeName(medicine.name),
@@ -633,7 +644,9 @@ export function seedReferenceData(db: Db): void {
     medicineIds.set(medicine.name, medicineId);
 
     for (const batch of medicine.batches) {
-      insertBatch.run(
+      await db.run(
+        `INSERT INTO batches (medicine_id, batch_number, normalized_batch, manufactured_on, expires_on, status, notes, data_source_id, retrieved_at)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, datetime('now'))`,
         medicineId,
         batch.number,
         normalizeBatch(batch.number),
@@ -643,25 +656,32 @@ export function seedReferenceData(db: Db): void {
         simulatedSource?.id ?? null
       );
     }
-    insertLicence.run(medicine.licence, medicine.manufacturer, manufacturer.id);
+    // The number is prefixed so a demonstration licence can never be mistaken
+    // for a licence issued by a real authority, even out of context.
+    await db.run(
+      `INSERT INTO licences (number, type, holder, manufacturer_id, authority, valid_from, valid_to)
+       VALUES (?, 'Simulated demonstration licence', ?, ?, 'Simulated reference (not a regulator)', NULL, NULL)`,
+      `SIM-${medicine.licence}`,
+      medicine.manufacturer,
+      manufacturer.id
+    );
   }
 
-  const insertAlert = db.prepare(
-    `INSERT INTO regulatory_alerts
-      (title, alert_type, medicine_id, medicine_name, batch_number, manufacturer_id, manufacturer_name, authority,
-       publication_date, scope, severity, source_url, data_source_id, external_ref, status, verification_level, summary,
-       retrieved_at, last_checked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'EvideX simulated dataset (not a regulatory authority)', ?, ?, ?, NULL, ?, ?, 'active', 'simulated', ?, datetime('now'), datetime('now'))`
-  );
   for (const alert of SEED_ALERTS) {
     const medicineId = medicineIds.get(alert.medicine) ?? null;
-    const manufacturer = db
-      .prepare("SELECT manufacturer_id FROM medicines WHERE id = ?")
-      .get(medicineId) as { manufacturer_id: number } | undefined;
+    const manufacturer = await db.one<{ manufacturer_id: number }>(
+      "SELECT manufacturer_id FROM medicines WHERE id = ?",
+      medicineId
+    );
     const manufacturerRow = manufacturer
-      ? (db.prepare("SELECT name FROM manufacturers WHERE id = ?").get(manufacturer.manufacturer_id) as { name: string } | undefined)
+      ? await db.one<{ name: string }>("SELECT name FROM manufacturers WHERE id = ?", manufacturer.manufacturer_id)
       : undefined;
-    insertAlert.run(
+    await db.run(
+      `INSERT INTO regulatory_alerts
+        (title, alert_type, medicine_id, medicine_name, batch_number, manufacturer_id, manufacturer_name, authority,
+         publication_date, scope, severity, source_url, data_source_id, external_ref, status, verification_level, summary,
+         retrieved_at, last_checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'EvideX simulated dataset (not a regulatory authority)', ?, ?, ?, NULL, ?, ?, 'active', 'simulated', ?, datetime('now'), datetime('now'))`,
       alert.title,
       alert.alertType,
       medicineId,
@@ -678,5 +698,5 @@ export function seedReferenceData(db: Db): void {
     );
   }
 
-  db.prepare("UPDATE data_sources SET last_synced_at = datetime('now'), last_sync_status = 'seeded' WHERE key = 'evidex-simulated'").run();
+  await db.run("UPDATE data_sources SET last_synced_at = datetime('now'), last_sync_status = 'seeded' WHERE key = 'evidex-simulated'");
 }

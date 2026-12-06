@@ -9,14 +9,14 @@ export const runtime = "nodejs";
 
 export const POST = route(async (request) => {
   const body = await parseBody(request, verifyEmailSchema);
-  const userId = consumeAuthToken(body.token, "email_verification");
+  const userId = await consumeAuthToken(body.token, "email_verification");
   if (!userId) {
     throw new ApiError(400, "This verification link is invalid or has expired.", "invalid_token");
   }
-  run("UPDATE users SET email_verified_at = COALESCE(email_verified_at, datetime('now')), updated_at = datetime('now') WHERE id = ?", userId);
+  await run("UPDATE users SET email_verified_at = COALESCE(email_verified_at, datetime('now')), updated_at = datetime('now') WHERE id = ?", userId);
 
   const session = await getSessionUser();
-  audit({
+  await audit({
     actorId: session?.id ?? userId,
     actorEmail: session?.email ?? null,
     action: "auth.email_verified",

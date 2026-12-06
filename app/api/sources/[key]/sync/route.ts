@@ -13,7 +13,7 @@ type Context = { params: Promise<{ key: string }> };
 export const POST = route<Context>(async (request, context) => {
   const user = await requirePermission("sources.sync");
   const { key } = await context.params;
-  const source = sourceByKey(key);
+  const source = await sourceByKey(key);
   if (!source) throw new ApiError(404, "Data source not found.", "not_found");
   if (!source.syncable) {
     throw new ApiError(

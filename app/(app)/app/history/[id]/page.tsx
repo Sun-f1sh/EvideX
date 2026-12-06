@@ -17,7 +17,7 @@ type Params = Promise<{ id: string }>;
 export default async function HistoryDetailPage({ params }: { params: Params }) {
   const { id } = await params;
   const user = await getSessionUser();
-  const detail = verificationDetail(Number(id));
+  const detail = await verificationDetail(Number(id));
   if (!detail) notFound();
   if (user && !canReadVerification(user, detail.userId)) {
     throw new ApiError(403, "You do not have access to this verification.", "forbidden");

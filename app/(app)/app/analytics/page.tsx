@@ -33,7 +33,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pa
   const from = value(params, "from") ?? defaultFrom;
   const to = value(params, "to") ?? defaultTo;
 
-  const snapshot = analyticsSnapshot(
+  const snapshot = await analyticsSnapshot(
     /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : defaultFrom,
     /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : defaultTo
   );

@@ -43,7 +43,7 @@ const BASE_SELECT = `SELECT a.id, a.title, a.alert_type, a.medicine_id, a.medici
     a.last_checked_at, a.created_at, a.updated_at, ds.name AS source_name, ds.key AS source_key
   FROM regulatory_alerts a LEFT JOIN data_sources ds ON ds.id = a.data_source_id`;
 
-export function searchAlerts(params: AlertSearchParams) {
+export async function searchAlerts(params: AlertSearchParams) {
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(100, Math.max(5, params.pageSize ?? 20));
   const clauses: string[] = [];
@@ -84,22 +84,22 @@ export function searchAlerts(params: AlertSearchParams) {
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const rows = all<AlertRow>(
+  const rows = await all<AlertRow>(
     `${BASE_SELECT} ${where} ORDER BY a.publication_date DESC, a.id DESC LIMIT ? OFFSET ?`,
     ...bindings,
     pageSize,
     (page - 1) * pageSize
   );
-  const total = one<{ count: number }>(`SELECT COUNT(*) AS count FROM regulatory_alerts a ${where}`, ...bindings);
+  const total = await one<{ count: number }>(`SELECT COUNT(*) AS count FROM regulatory_alerts a ${where}`, ...bindings);
   return { rows, total: Number(total?.count ?? 0), page, pageSize };
 }
 
-export function alertDetail(id: number): AlertRow | null {
-  return one<AlertRow>(`${BASE_SELECT} WHERE a.id = ?`, id) ?? null;
+export async function alertDetail(id: number): Promise<AlertRow | null> {
+  return (await one<AlertRow>(`${BASE_SELECT} WHERE a.id = ?`, id)) ?? null;
 }
 
-export function alertStats() {
-  return one<{ total: number; active: number; official: number; simulated: number; adminEntered: number; draft: number }>(
+export async function alertStats() {
+  return await one<{ total: number; active: number; official: number; simulated: number; adminEntered: number; draft: number }>(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN verification_level = 'official_source' THEN 1 ELSE 0 END) AS official,
@@ -112,8 +112,8 @@ export function alertStats() {
 
 export type AlertInput = z.infer<typeof alertSchema>;
 
-function linkMedicine(name: string, manufacturerName: string | null): { medicineId: number | null; manufacturerId: number | null } {
-  const medicine = one<{ id: number; manufacturer_id: number | null }>(
+async function linkMedicine(name: string, manufacturerName: string | null): Promise<{ medicineId: number | null; manufacturerId: number | null }> {
+  const medicine = await one<{ id: number; manufacturer_id: number | null }>(
     "SELECT id, manufacturer_id FROM medicines WHERE status = 'active' AND (lower(name) = lower(?) OR lower(brand) = lower(?)) ORDER BY id LIMIT 1",
     name,
     name
@@ -121,15 +121,15 @@ function linkMedicine(name: string, manufacturerName: string | null): { medicine
   let manufacturerId = medicine?.manufacturer_id ?? null;
   if (!manufacturerId && manufacturerName) {
     manufacturerId =
-      one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", manufacturerName.toLowerCase().trim())?.id ?? null;
+      (await one<{ id: number }>("SELECT id FROM manufacturers WHERE normalized_name = ?", manufacturerName.toLowerCase().trim()))?.id ?? null;
   }
   return { medicineId: medicine?.id ?? null, manufacturerId };
 }
 
-export function createAlert(input: AlertInput, actorId: number): number {
-  const link = linkMedicine(input.medicineName, input.manufacturerName ?? null);
+export async function createAlert(input: AlertInput, actorId: number): Promise<number> {
+  const link = await linkMedicine(input.medicineName, input.manufacturerName ?? null);
   const scope = input.scope ?? (input.batchNumber ? "batch" : input.alertType === "manufacturer_notice" ? "manufacturer" : "product");
-  return run(
+  return (await run(
     `INSERT INTO regulatory_alerts
       (title, alert_type, medicine_id, medicine_name, batch_number, manufacturer_id, manufacturer_name, authority,
        publication_date, scope, severity, source_url, external_ref, status, verification_level, summary, retrieved_at, last_checked_at, created_by)
@@ -149,11 +149,11 @@ export function createAlert(input: AlertInput, actorId: number): number {
     input.status,
     input.summary,
     actorId
-  ).lastInsertRowid;
+  )).lastInsertRowid;
 }
 
-export function updateAlert(id: number, input: Partial<AlertInput>): void {
-  const current = one<AlertRow>(`${BASE_SELECT} WHERE a.id = ?`, id);
+export async function updateAlert(id: number, input: Partial<AlertInput>): Promise<void> {
+  const current = await one<AlertRow>(`${BASE_SELECT} WHERE a.id = ?`, id);
   if (!current) return;
   const medicineName = input.medicineName ?? current.medicine_name;
   const scope =
@@ -163,9 +163,9 @@ export function updateAlert(id: number, input: Partial<AlertInput>): void {
       : (input.alertType ?? current.alert_type) === "manufacturer_notice"
         ? "manufacturer"
         : "product");
-  const link = input.medicineName || input.manufacturerName ? linkMedicine(medicineName, input.manufacturerName ?? current.manufacturer_name) : null;
+  const link = input.medicineName || input.manufacturerName ? await linkMedicine(medicineName, input.manufacturerName ?? current.manufacturer_name) : null;
 
-  run(
+  await run(
     `UPDATE regulatory_alerts SET title = ?, alert_type = ?, medicine_id = ?, medicine_name = ?, batch_number = ?,
             manufacturer_id = ?, manufacturer_name = ?, authority = ?, publication_date = ?, scope = ?, severity = ?, source_url = ?,
             status = ?, summary = ?, retrieved_at = datetime('now'), updated_at = datetime('now'), last_checked_at = datetime('now')
@@ -188,10 +188,10 @@ export function updateAlert(id: number, input: Partial<AlertInput>): void {
   );
 }
 
-export function archiveAlert(id: number): void {
-  run("UPDATE regulatory_alerts SET status = 'archived', updated_at = datetime('now') WHERE id = ?", id);
+export async function archiveAlert(id: number): Promise<void> {
+  await run("UPDATE regulatory_alerts SET status = 'archived', updated_at = datetime('now') WHERE id = ?", id);
 }
 
-export function setAlertStatus(id: number, status: "draft" | "active" | "archived"): void {
-  run("UPDATE regulatory_alerts SET status = ?, updated_at = datetime('now') WHERE id = ?", status, id);
+export async function setAlertStatus(id: number, status: "draft" | "active" | "archived"): Promise<void> {
+  await run("UPDATE regulatory_alerts SET status = ?, updated_at = datetime('now') WHERE id = ?", status, id);
 }

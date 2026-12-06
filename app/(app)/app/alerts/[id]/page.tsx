@@ -13,20 +13,20 @@ type Params = Promise<{ id: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
-  const alert = alertDetail(Number(id));
+  const alert = await alertDetail(Number(id));
   return { title: alert ? alert.title.slice(0, 60) : "Alert" };
 }
 
 export default async function AlertDetailPage({ params }: { params: Params }) {
   const { id } = await params;
-  const alert = alertDetail(Number(id));
+  const alert = await alertDetail(Number(id));
   if (!alert) notFound();
 
-  const medicine = all<{ id: number; name: string; record_type: string }>(
+  const [medicine] = await all<{ id: number; name: string; record_type: string }>(
     "SELECT id, name, record_type FROM medicines WHERE lower(name) = lower(?) OR id = ? LIMIT 1",
     alert.medicine_name,
     alert.medicine_id ?? 0
-  )[0];
+  );
 
   const severityMeta = SEVERITY_META[alert.severity] ?? SEVERITY_META.low;
   const levelMeta = VERIFICATION_LEVEL_META[alert.verification_level] ?? VERIFICATION_LEVEL_META.simulated;

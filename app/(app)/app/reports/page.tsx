@@ -50,7 +50,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Para
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
 
-  const rows = all<{
+  const rows = await all<{
     id: number;
     report_number: string;
     request_id: number;
@@ -71,7 +71,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Para
     pageSize,
     (page - 1) * pageSize
   );
-  const total = one<{ count: number }>(
+  const total = await one<{ count: number }>(
     `SELECT COUNT(*) AS count FROM reports r JOIN verification_requests v ON v.id = r.request_id ${where}`,
     ...bindings
   );

@@ -12,7 +12,7 @@ export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
   const canReadAll = can(user.roleKey, "verification.read_all");
   const page = Math.max(1, Number(params.get("page") ?? 1));
-  const result = listVerificationHistory({
+  const result = await listVerificationHistory({
     search: params.get("q") ?? undefined,
     classification: params.get("classification") ?? undefined,
     from: params.get("from") ?? undefined,
@@ -33,9 +33,9 @@ export const GET = route(async (request) => {
 
 export const DELETE = route(async (request) => {
   const user = await requireUser();
-  const deleted = run("DELETE FROM verification_requests WHERE user_id = ?", user.id);
-  run("DELETE FROM ocr_scans WHERE user_id = ?", user.id);
-  audit({
+  const deleted = await run("DELETE FROM verification_requests WHERE user_id = ?", user.id);
+  await run("DELETE FROM ocr_scans WHERE user_id = ?", user.id);
+  await audit({
     actorId: user.id,
     actorEmail: user.email,
     action: "history.cleared",
