@@ -1,14 +1,11 @@
 import { audit } from "@/lib/audit";
 import { clientIp, json, route } from "@/lib/api";
-import { createAuthToken, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
-import { appBaseUrl, assertMailConfigured, clientMailFields, deliverMail } from "@/lib/mail";
-import { verificationEmail } from "@/lib/mail-templates";
 import { rateLimit } from "@/lib/rate-limit";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-
-const VERIFICATION_HOURS = 24;
 
 export const POST = route(async (request) => {
   const user = await requireUser();
@@ -16,20 +13,18 @@ export const POST = route(async (request) => {
   const limit = rateLimit(`resend:${user.id}`, 3, 900_000);
   if (!limit.allowed) throw new ApiError(429, "Please wait before requesting another email.", "rate_limited");
   if (user.emailVerified) throw new ApiError(400, "This email address is already verified.", "already_verified");
-  assertMailConfigured();
 
-  const token = await createAuthToken(user.id, "email_verification", VERIFICATION_HOURS);
-  const actionUrl = `${appBaseUrl(request.url)}/verify-email?token=${encodeURIComponent(token)}`;
-  const template = verificationEmail({ name: user.name, actionUrl, expiresInHours: VERIFICATION_HOURS });
-
-  const mail = await deliverMail({
-    to: user.email,
-    subject: template.subject,
-    text: template.text,
-    html: template.html,
-    actionUrl,
-    template: "email_verification",
+  const supabase = await createSupabaseServerClient();
+  const origin = new URL(request.url).origin;
+  const { error } = await supabase.auth.resend({
+    type: "signup",
+    email: user.email,
+    options: { emailRedirectTo: `${origin}/verify-email` },
   });
+
+  if (error) {
+    throw new ApiError(502, error.message || "Verification email could not be sent.", "mail_delivery_failed");
+  }
 
   await audit({
     actorId: user.id,
@@ -37,9 +32,9 @@ export const POST = route(async (request) => {
     action: "auth.verification_resent",
     entityType: "user",
     entityId: user.id,
-    metadata: { delivered: mail.delivered },
+    metadata: { delivered: true },
     ip,
   });
 
-  return json({ ...clientMailFields(mail) });
+  return json({ sent: true, note: "A verification email has been sent." });
 });

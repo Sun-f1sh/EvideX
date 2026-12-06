@@ -1,27 +1,39 @@
 import { audit } from "@/lib/audit";
 import { clientIp, json, parseBody, route } from "@/lib/api";
-import { consumeAuthToken, getSessionUser } from "@/lib/auth";
-import { run } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
 import { verifyEmailSchema } from "@/lib/validation";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
 export const POST = route(async (request) => {
   const body = await parseBody(request, verifyEmailSchema);
-  const userId = await consumeAuthToken(body.token, "email_verification");
-  if (!userId) {
-    throw new ApiError(400, "This verification link is invalid or has expired.", "invalid_token");
-  }
-  await run("UPDATE users SET email_verified_at = COALESCE(email_verified_at, datetime('now')), updated_at = datetime('now') WHERE id = ?", userId);
+  const supabase = await createSupabaseServerClient();
 
-  const session = await getSessionUser();
+  const types = ["signup", "email", "email_change"] as const;
+  let verified = false;
+  let lastError: string | null = null;
+  for (const type of types) {
+    const { error } = await supabase.auth.verifyOtp({ token_hash: body.token, type });
+    if (!error) {
+      verified = true;
+      break;
+    }
+    lastError = error.message;
+  }
+
+  if (!verified) {
+    throw new ApiError(400, "This verification link is invalid or has expired.", "invalid_token", lastError ? [{ path: "token", message: lastError }] : undefined);
+  }
+
+  const session = await getSessionUser().catch(() => null);
   await audit({
-    actorId: session?.id ?? userId,
+    actorId: session?.id ?? null,
     actorEmail: session?.email ?? null,
     action: "auth.email_verified",
     entityType: "user",
-    entityId: userId,
+    entityId: session?.id ?? null,
     metadata: {},
     ip: clientIp(request),
   });

@@ -1,17 +1,14 @@
 import { audit } from "@/lib/audit";
 import { clientIp, json, parseBody, route } from "@/lib/api";
-import { createAuthToken, findUserByEmail } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
-import { appBaseUrl, assertMailConfigured, clientMailFields, deliverMail, isMailDeliveryError } from "@/lib/mail";
-import { passwordResetEmail } from "@/lib/mail-templates";
 import { rateLimit } from "@/lib/rate-limit";
 import { forgotPasswordSchema } from "@/lib/validation";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
-const RESET_MINUTES = 60;
-
-const GENERIC_NOTE = "If an account exists for that address, a single-use reset link has been issued and expires in one hour.";
+const GENERIC_NOTE = "If an account exists for that address, a single-use reset link has been issued.";
 
 export const POST = route(async (request) => {
   const ip = clientIp(request);
@@ -19,56 +16,29 @@ export const POST = route(async (request) => {
   if (!limit.allowed) {
     throw new ApiError(429, "Too many reset requests. Try again later.", "rate_limited");
   }
-  // Applies to every request regardless of whether the address exists, so a
-  // broken mail configuration cannot be used to enumerate accounts.
-  assertMailConfigured();
 
   const body = await parseBody(request, forgotPasswordSchema);
-  const record = await findUserByEmail(body.email);
-  if (record) {
-    const token = await createAuthToken(record.id, "password_reset", 1);
-    const actionUrl = `${appBaseUrl(request.url)}/reset-password?token=${encodeURIComponent(token)}`;
-    const template = passwordResetEmail({ name: record.name, actionUrl, expiresInMinutes: RESET_MINUTES });
+  const origin = new URL(request.url).origin;
+  const supabase = await createSupabaseServerClient();
 
-    let previewUrl: string | undefined;
-    try {
-      const mail = await deliverMail({
-        to: record.email,
-        subject: template.subject,
-        text: template.text,
-        html: template.html,
-        actionUrl,
-        template: "password_reset",
-      });
-      // Development console mode only; clientMailFields strips this in production.
-      previewUrl = clientMailFields(mail).previewUrl;
-      await audit({
-        actorId: record.id,
-        actorEmail: record.email,
-        action: "auth.password_reset_requested",
-        entityType: "user",
-        entityId: record.id,
-        metadata: { delivered: mail.delivered },
-        ip,
-      });
-    } catch (error) {
-      if (!isMailDeliveryError(error)) throw error;
-      // The response must stay identical whether or not the address exists.
-      // The failure is logged by the mail module without the token.
-      await audit({
-        actorId: record.id,
-        actorEmail: record.email,
-        action: "auth.password_reset_delivery_failed",
-        entityType: "user",
-        entityId: record.id,
-        metadata: { reason: error.reason },
-        ip,
-      });
-    }
+  const { error } = await supabase.auth.resetPasswordForEmail(body.email, {
+    redirectTo: `${origin}/reset-password`,
+  });
 
-    // "accepted" describes the request, not delivery: SMTP outcomes are never
-    // reported here because that would reveal whether the account exists.
-    return json({ accepted: true, note: GENERIC_NOTE, previewUrl });
+  if (error) {
+    // Keep the response generic so account existence is not disclosed.
+    console.error("[evidex] password reset request failed", error.message);
+  } else {
+    const user = await getSessionUser().catch(() => null);
+    await audit({
+      actorId: user?.id ?? null,
+      actorEmail: body.email,
+      action: "auth.password_reset_requested",
+      entityType: "user",
+      entityId: user?.id ?? null,
+      metadata: {},
+      ip,
+    });
   }
 
   return json({ accepted: true, note: GENERIC_NOTE });

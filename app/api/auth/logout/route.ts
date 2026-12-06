@@ -1,12 +1,18 @@
 import { audit } from "@/lib/audit";
 import { clientIp, json, route } from "@/lib/api";
-import { clearSessionCookie, getSessionUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
 export const POST = route(async (request) => {
   const user = await getSessionUser();
-  await clearSessionCookie();
+  try {
+    const supabase = await createSupabaseServerClient();
+    await supabase.auth.signOut();
+  } catch {
+    // Logout should still clear the local view even if Supabase is unavailable.
+  }
   if (user) {
     await audit({
       actorId: user.id,

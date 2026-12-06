@@ -533,6 +533,8 @@ async function bootstrap(): Promise<void> {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["evidex-bootstrap"]);
     const markers = await readMarkers(client);
+    await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_user_id UUID");
+    await client.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_supabase_user_id ON users(supabase_user_id) WHERE supabase_user_id IS NOT NULL");
     if (markers.get("schema.version") !== SCHEMA_VERSION) {
       await client.query(POSTGRES_SCHEMA);
       await writeMarker(client, "schema.version", SCHEMA_VERSION);

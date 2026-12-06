@@ -15,8 +15,8 @@ export async function register() {
     console.info("[evidex] in-process scheduler is disabled; use /api/cron/sync");
   }
 
-  const { assertDatabaseConfigured, databaseHealthCheck } = await import("./lib/db");
-  const { mailStatus } = await import("./lib/mail");
+  const { assertDatabaseConfigured, databaseHealthCheck } = await import(/* webpackIgnore: true */ "./lib/db");
+  const { mailStatus } = await import(/* webpackIgnore: true */ "./lib/mail");
 
   try {
     const target = assertDatabaseConfigured();

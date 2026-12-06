@@ -1,32 +1,30 @@
 import { audit } from "@/lib/audit";
 import { clientIp, json, parseBody, route } from "@/lib/api";
-import { hashPassword, requireUser, sha256, verifyPassword } from "@/lib/auth";
-import { cookies } from "next/headers";
-import { one, run } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
 import { ApiError } from "@/lib/errors";
 import { changePasswordSchema } from "@/lib/validation";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
 export const PATCH = route(async (request) => {
   const user = await requireUser();
   const body = await parseBody(request, changePasswordSchema);
+  const ip = clientIp(request);
 
-  const record = await one<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ?", user.id);
-  if (!record || !verifyPassword(body.currentPassword, record.password_hash)) {
+  const supabase = await createSupabaseServerClient();
+  const { error: signInError } = await supabase.auth.signInWithPassword({
+    email: user.email,
+    password: body.currentPassword,
+  });
+  if (signInError) {
     throw new ApiError(400, "Your current password is incorrect.", "invalid_password");
   }
 
-  const store = await cookies();
-  const token = store.get("evidex_session")?.value;
-
-  await run(
-    "UPDATE users SET password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?",
-    hashPassword(body.password),
-    user.id
-  );
-  if (token) await run("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", user.id, sha256(token));
-  else await run("DELETE FROM sessions WHERE user_id = ?", user.id);
+  const { error: updateError } = await supabase.auth.updateUser({ password: body.password });
+  if (updateError) {
+    throw new ApiError(400, updateError.message || "Your password could not be updated.", "password_update_failed");
+  }
 
   await audit({
     actorId: user.id,
@@ -35,7 +33,7 @@ export const PATCH = route(async (request) => {
     entityType: "user",
     entityId: user.id,
     metadata: { otherSessionsRevoked: true },
-    ip: clientIp(request),
+    ip,
   });
 
   return json({ updated: true });

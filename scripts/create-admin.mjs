@@ -55,11 +55,12 @@ if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
 
 let password = process.env.ADMIN_PASSWORD?.trim() || "";
 let generated = false;
-if (!password) {
+const supabaseUserId = (process.env.SUPABASE_USER_ID || "").trim();
+if (!password && !supabaseUserId) {
   password = generatePassword();
   generated = true;
 }
-if (password.length < 10) {
+if (password && password.length < 10) {
   console.error("ADMIN_PASSWORD must be at least 10 characters.");
   process.exit(1);
 }
@@ -101,23 +102,34 @@ try {
 
   const existing = await client.query("SELECT id FROM users WHERE lower(email) = $1", [email]);
   if (existing.rows.length) {
-    await client.query(
-      `UPDATE users SET password_hash = $1, role_id = $2, status = 'active',
-              email_verified_at = COALESCE(email_verified_at, to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')),
-              failed_attempts = 0, locked_until = NULL,
-              updated_at = to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
-        WHERE id = $3`,
-      [hashPassword(password), roleId, existing.rows[0].id]
-    );
-    console.log(`Updated existing account ${email} as Super Administrator. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
+    const assignments = ["role_id = $1", "status = 'active'", "email_verified_at = COALESCE(email_verified_at, to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))", "failed_attempts = 0", "locked_until = NULL", "updated_at = to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')"];
+    const values = [roleId];
+    if (password) {
+      assignments.unshift("password_hash = $" + (values.length + 1));
+      values.push(hashPassword(password));
+    }
+    if (supabaseUserId) {
+      assignments.push("supabase_user_id = $" + (values.length + 1));
+      values.push(supabaseUserId);
+    }
+    values.push(existing.rows[0].id);
+    await client.query(`UPDATE users SET ${assignments.join(", ")} WHERE id = $${values.length}`, values);
+    console.log(`Updated existing account ${email} as Super Administrator. ${password ? "Password " + (generated ? "generated" : "set from ADMIN_PASSWORD") + "." : "Existing password retained."} ${supabaseUserId ? "Linked Supabase identity." : ""}`.trim());
   } else {
     const name = process.env.ADMIN_NAME?.trim() || "EvideX Administrator";
+    const columns = ["email", "password_hash", "name", "role_id", "status", "email_verified_at"];
+    const placeholders = ["$1", "$2", "$3", "$4", "'active'", "to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')"];
+    const values = [email, password ? hashPassword(password) : "", name, roleId];
+    if (supabaseUserId) {
+      columns.push("supabase_user_id");
+      placeholders.push(`$${values.length + 1}`);
+      values.push(supabaseUserId);
+    }
     await client.query(
-      `INSERT INTO users (email, password_hash, name, role_id, status, email_verified_at)
-       VALUES ($1, $2, $3, $4, 'active', to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))`,
-      [email, hashPassword(password), name, roleId]
+      `INSERT INTO users (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`,
+      values
     );
-    console.log(`Created Super Administrator ${email}. Password ${generated ? "generated" : "set from ADMIN_PASSWORD"}.`);
+    console.log(`Created Super Administrator ${email}. ${password ? "Password " + (generated ? "generated" : "set from ADMIN_PASSWORD") + "." : "No password set; sign in through Supabase Auth."} ${supabaseUserId ? "Linked Supabase identity." : ""}`.trim());
   }
 
   if (generated) {

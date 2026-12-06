@@ -21,7 +21,7 @@ deterministic answer is not possible.
 | Framework | Next.js 15 (App Router), React 19, TypeScript |
 | Styling | Tailwind CSS 3 with brand tokens, DM Serif Display + Inter (self-hosted via Fontsource) |
 | Database | PostgreSQL 16-compatible, through `pg` locally/CI and `@neondatabase/serverless` on Vercel |
-| Auth | Custom server sessions: scrypt password hashes, SHA-256 session tokens, httpOnly cookie |
+| Auth | Supabase Auth for identity, email verification and password reset; Neon PostgreSQL stores EvideX profiles, roles and permissions |
 | OCR | tesseract.js (WASM) running in the browser; the server stores text and extracted fields only |
 | Reports | PDFKit (server-rendered PDF) and a hand-written CSV writer |
 | Tests | Vitest unit tests (engine, permissions, CSV, validation) |
@@ -46,7 +46,8 @@ deployment filesystem.
 
 | Variable | Purpose |
 | --- | --- |
-| `SESSION_SECRET` | Server-side secret used for session token hashing |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase project URL and publishable key used for Supabase Auth |
+| `SESSION_SECRET` | Legacy/compatibility secret; retained for existing local tooling |
 | `DATABASE_URL` | PostgreSQL URL. Use the Neon **pooled** URL on Vercel. SQLite URLs are rejected |
 | `DATABASE_DRIVER` | Optional: `neon` or `pg`. Unset selects Neon for `*.neon.tech` and node-postgres otherwise |
 | `APP_URL` | Canonical origin, used for same-origin checks and emailed links. Required in production |

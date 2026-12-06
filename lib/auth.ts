@@ -5,6 +5,7 @@ import { one, run } from "./db";
 import { ApiError } from "./errors";
 import type { Permission } from "./permissions";
 import { can, roleName, roleRank } from "./permissions";
+import { createSupabaseServerClient } from "./supabase/server";
 
 export const SESSION_COOKIE = "evidex_session";
 const SESSION_DAYS = 7;
@@ -57,6 +58,7 @@ export interface SessionUser {
   emailVerified: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  supabaseUserId?: string | null;
 }
 
 interface UserRow {
@@ -69,6 +71,7 @@ interface UserRow {
   email_verified_at: string | null;
   created_at: string;
   last_login_at: string | null;
+  supabase_user_id: string | null;
 }
 
 function toSessionUser(row: UserRow): SessionUser {
@@ -84,24 +87,69 @@ function toSessionUser(row: UserRow): SessionUser {
     emailVerified: Boolean(row.email_verified_at),
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
+    supabaseUserId: row.supabase_user_id ?? null,
   };
 }
 
 const USER_SELECT = `SELECT u.id, u.email, u.name, u.status, u.organisation, u.email_verified_at,
-       u.created_at, u.last_login_at, r.key AS role_key
+       u.created_at, u.last_login_at, u.supabase_user_id, r.key AS role_key
   FROM users u JOIN roles r ON r.id = u.role_id`;
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const row = await one<UserRow>(
-    `${USER_SELECT} JOIN sessions s ON s.user_id = u.id
-     WHERE s.token_hash = ? AND s.expires_at > datetime('now')`,
-    sha256(token)
-  );
-  if (!row) return null;
-  if (row.status !== "active") return null;
+  let supabase;
+  try {
+    supabase = await createSupabaseServerClient();
+  } catch {
+    return null;
+  }
+
+  const {
+    data: { user: authUser },
+    error,
+  } = await supabase.auth.getUser();
+  if (error || !authUser?.email) return null;
+
+  let row = await one<UserRow>(`${USER_SELECT} WHERE u.supabase_user_id = ?`, authUser.id);
+
+  if (!row && authUser.email_confirmed_at) {
+    row = await one<UserRow>(
+      `${USER_SELECT} WHERE lower(u.email) = lower(?) AND u.supabase_user_id IS NULL`,
+      authUser.email
+    );
+    if (row) {
+      await run(
+        "UPDATE users SET supabase_user_id = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = datetime('now') WHERE id = ?",
+        authUser.id,
+        authUser.email_confirmed_at,
+        row.id
+      );
+      row = await one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, row.id);
+    }
+  }
+
+  if (!row) {
+    const roleId = await (await import(/* webpackIgnore: true */ "./db")).roleIdByKey("standard_user");
+    const inserted = await run(
+      `INSERT INTO users (email, password_hash, name, role_id, status, organisation, email_verified_at, supabase_user_id)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+      authUser.email,
+      "",
+      String(authUser.user_metadata?.name ?? authUser.user_metadata?.full_name ?? authUser.email.split("@")[0]),
+      roleId,
+      authUser.user_metadata?.organisation ?? null,
+      authUser.email_confirmed_at ?? null,
+      authUser.id
+    );
+    row = await one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, inserted.lastInsertRowid);
+  }
+
+  if (!row || row.status !== "active") return null;
+
+  if (authUser.email_confirmed_at && !row.email_verified_at) {
+    await run("UPDATE users SET email_verified_at = ?, updated_at = datetime('now') WHERE id = ?", authUser.email_confirmed_at, row.id);
+    row.email_verified_at = authUser.email_confirmed_at;
+  }
+
   return toSessionUser(row);
 });
 
@@ -160,8 +208,8 @@ export async function purgeExpiredSessions(): Promise<void> {
 }
 
 export async function findUserByEmail(email: string) {
-  return await one<{ id: number; email: string; name: string; password_hash: string; status: string; role_key: string; locked_until: string | null; failed_attempts: number }>(
-    `SELECT u.id, u.email, u.name, u.password_hash, u.status, u.locked_until, u.failed_attempts, r.key AS role_key
+  return await one<{ id: number; email: string; name: string; password_hash: string; status: string; role_key: string; locked_until: string | null; failed_attempts: number; supabase_user_id: string | null }>(
+    `SELECT u.id, u.email, u.name, u.password_hash, u.status, u.locked_until, u.failed_attempts, u.supabase_user_id, r.key AS role_key
      FROM users u JOIN roles r ON r.id = u.role_id WHERE lower(u.email) = lower(?)`,
     email
   );
@@ -169,7 +217,6 @@ export async function findUserByEmail(email: string) {
 
 export type AuthTokenType = "email_verification" | "password_reset";
 
-/** Issues a single-use token and returns the raw value (only the hash is stored). */
 export async function createAuthToken(userId: number, type: AuthTokenType, hours: number): Promise<string> {
   const raw = randomToken(24);
   await run("DELETE FROM auth_tokens WHERE user_id = ? AND type = ?", userId, type);
@@ -183,7 +230,6 @@ export async function createAuthToken(userId: number, type: AuthTokenType, hours
   return raw;
 }
 
-/** Validates and consumes a token atomically. Returns the owning user id or null. */
 export async function consumeAuthToken(raw: string, type: AuthTokenType): Promise<number | null> {
   const row = await one<{ id: number; user_id: number }>(
     "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND type = ? AND used_at IS NULL AND expires_at > datetime('now')",
@@ -198,5 +244,10 @@ export async function consumeAuthToken(raw: string, type: AuthTokenType): Promis
 
 export async function userById(id: number): Promise<SessionUser | null> {
   const row = await one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, id);
+  return row ? toSessionUser(row) : null;
+}
+
+export async function findUserBySupabaseId(supabaseUserId: string): Promise<SessionUser | null> {
+  const row = await one<UserRow>(`${USER_SELECT} WHERE u.supabase_user_id = ?`, supabaseUserId);
   return row ? toSessionUser(row) : null;
 }
