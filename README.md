@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # EvideX
 
 Medicine intelligence, verification and regulatory monitoring platform.
@@ -215,7 +216,7 @@ not use the network or the development database.
 
 - **Zincovit** — batch `ZVT26190` — reference `SIM-1013`
 - **Chericof** — batch `L60645` — reference `SIM-1014`
-
+# EvideX
 Both are stored with `record_type = 'simulated'`, labelled as simulated throughout the interface, and
 can never yield a clean verification outcome. They must never be presented as officially
 authenticated medicines.
@@ -239,3 +240,6 @@ authenticated medicines.
   responses. A production deployment must configure an SMTP transport.
 - Batch-level coverage in public datasets is partial; many legitimate batches will not appear.
 - The platform provides evidence summarisation, not regulatory or laboratory determination.
+=======
+# EvideX
+>>>>>>> origin/main
