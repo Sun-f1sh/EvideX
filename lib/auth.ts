@@ -1,0 +1,202 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+import { cache } from "react";
+import { one, run } from "./db";
+import { ApiError } from "./errors";
+import type { Permission } from "./permissions";
+import { can, roleName, roleRank } from "./permissions";
+
+export const SESSION_COOKIE = "evidex_session";
+const SESSION_DAYS = 7;
+const SCRYPT_N = 16384;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const KEY_LENGTH = 64;
+
+/** scrypt with a per-password salt. Format: scrypt$N$r$p$saltHex$hashHex */
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, KEY_LENGTH, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P });
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  try {
+    const [scheme, n, r, p, saltHex, hashHex] = stored.split("$");
+    if (scheme !== "scrypt") return false;
+    const salt = Buffer.from(saltHex, "hex");
+    const expected = Buffer.from(hashHex, "hex");
+    const actual = crypto.scryptSync(password, salt, expected.length, {
+      N: Number(n),
+      r: Number(r),
+      p: Number(p),
+    });
+    return crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
+}
+
+export function sha256(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+export function randomToken(bytes = 32): string {
+  return crypto.randomBytes(bytes).toString("base64url");
+}
+
+export interface SessionUser {
+  id: number;
+  email: string;
+  name: string;
+  roleKey: string;
+  roleName: string;
+  roleRank: number;
+  status: "active" | "suspended";
+  organisation: string | null;
+  emailVerified: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+interface UserRow {
+  id: number;
+  email: string;
+  name: string;
+  role_key: string;
+  status: "active" | "suspended";
+  organisation: string | null;
+  email_verified_at: string | null;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+function toSessionUser(row: UserRow): SessionUser {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    roleKey: row.role_key,
+    roleName: roleName(row.role_key),
+    roleRank: roleRank(row.role_key),
+    status: row.status,
+    organisation: row.organisation ?? null,
+    emailVerified: Boolean(row.email_verified_at),
+    createdAt: row.created_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+const USER_SELECT = `SELECT u.id, u.email, u.name, u.status, u.organisation, u.email_verified_at,
+       u.created_at, u.last_login_at, r.key AS role_key
+  FROM users u JOIN roles r ON r.id = u.role_id`;
+
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+  const store = await cookies();
+  const token = store.get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  const row = one<UserRow>(
+    `${USER_SELECT} JOIN sessions s ON s.user_id = u.id
+     WHERE s.token_hash = ? AND s.expires_at > datetime('now')`,
+    sha256(token)
+  );
+  if (!row) return null;
+  if (row.status !== "active") return null;
+  return toSessionUser(row);
+});
+
+export async function requireUser(): Promise<SessionUser> {
+  const user = await getSessionUser();
+  if (!user) throw new ApiError(401, "Sign in to continue.", "unauthenticated");
+  return user;
+}
+
+export async function requirePermission(permission: Permission): Promise<SessionUser> {
+  const user = await requireUser();
+  if (!can(user.roleKey, permission)) {
+    throw new ApiError(403, "Your role does not permit this action.", "forbidden", { permission });
+  }
+  return user;
+}
+
+export function createSession(userId: number, meta: { ip?: string | null; userAgent?: string | null }): {
+  token: string;
+  expiresAt: string;
+} {
+  const token = randomToken(32);
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString().replace("T", " ").slice(0, 19);
+  run(
+    "INSERT INTO sessions (id, user_id, token_hash, ip, user_agent, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    crypto.randomUUID(),
+    userId,
+    sha256(token),
+    meta.ip ?? null,
+    (meta.userAgent ?? "").slice(0, 300),
+    expiresAt
+  );
+  return { token, expiresAt };
+}
+
+export async function setSessionCookie(token: string): Promise<void> {
+  const store = await cookies();
+  store.set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_DAYS * 86_400,
+  });
+}
+
+export async function clearSessionCookie(): Promise<void> {
+  const store = await cookies();
+  const token = store.get(SESSION_COOKIE)?.value;
+  if (token) run("DELETE FROM sessions WHERE token_hash = ?", sha256(token));
+  store.set(SESSION_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+}
+
+export function purgeExpiredSessions(): void {
+  run("DELETE FROM sessions WHERE expires_at <= datetime('now')");
+}
+
+export function findUserByEmail(email: string) {
+  return one<{ id: number; email: string; name: string; password_hash: string; status: string; role_key: string; locked_until: string | null; failed_attempts: number }>(
+    `SELECT u.id, u.email, u.name, u.password_hash, u.status, u.locked_until, u.failed_attempts, r.key AS role_key
+     FROM users u JOIN roles r ON r.id = u.role_id WHERE lower(u.email) = lower(?)`,
+    email
+  );
+}
+
+export type AuthTokenType = "email_verification" | "password_reset";
+
+/** Issues a single-use token and returns the raw value (only the hash is stored). */
+export function createAuthToken(userId: number, type: AuthTokenType, hours: number): string {
+  const raw = randomToken(24);
+  run("DELETE FROM auth_tokens WHERE user_id = ? AND type = ?", userId, type);
+  run(
+    "INSERT INTO auth_tokens (user_id, type, token_hash, expires_at) VALUES (?, ?, ?, datetime('now', ?))",
+    userId,
+    type,
+    sha256(raw),
+    `+${hours} hours`
+  );
+  return raw;
+}
+
+/** Validates and consumes a token atomically. Returns the owning user id or null. */
+export function consumeAuthToken(raw: string, type: AuthTokenType): number | null {
+  const row = one<{ id: number; user_id: number }>(
+    "SELECT id, user_id FROM auth_tokens WHERE token_hash = ? AND type = ? AND used_at IS NULL AND expires_at > datetime('now')",
+    sha256(raw),
+    type
+  );
+  if (!row) return null;
+  const claimed = run("UPDATE auth_tokens SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL", row.id);
+  if (claimed.changes !== 1) return null;
+  return row.user_id;
+}
+
+export function userById(id: number): SessionUser | null {
+  const row = one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, id);
+  return row ? toSessionUser(row) : null;
+}

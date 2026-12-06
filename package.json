@@ -1,0 +1,38 @@
+{
+  "name": "evidex",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EvideX — medicine intelligence, verification and regulatory monitoring platform",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "admin:create": "node scripts/create-admin.mjs",
+    "ocr:setup": "node scripts/setup-ocr.mjs",
+    "db:backup": "node scripts/backup-db.mjs"
+  },
+  "dependencies": {
+    "@fontsource/dm-serif-display": "^5.1.0",
+    "@fontsource/inter": "^5.1.0",
+    "next": "^15.5.4",
+    "pdfkit": "^0.15.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tesseract.js": "^5.1.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pdfkit": "^0.13.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

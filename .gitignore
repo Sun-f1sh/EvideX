@@ -1,0 +1,41 @@
+
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+
+# Local databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+*.sqlite
+*.sqlite3
+
+# Environment variables and secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Generated OCR assets
+public/tesseract/
+
+# Logs
+*.log
+
+# Coverage and TypeScript
+coverage/
+tsconfig.tsbuildinfo
+
+# OS files
+.DS_Store
+
+# Editor files
+.vscode/
+.idea/
+
